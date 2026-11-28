@@ -5,7 +5,7 @@ import { writeBrief, reviewScene } from './director.js';
 import { removeBackground, generateScene, generateSceneAlt } from './fal.js';
 import { trimCutout, buildCanvas, locate, finishScene } from './compose.js';
 import { renderBanner, sceneTone } from './typeset.js';
-import { jobFiles, saveFile, persist, unfinishedJobs } from './jobs.js';
+import { jobFiles, saveFile, persist, beginWork, endWork } from './jobs.js';
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -154,6 +154,7 @@ function pump() {
     const job = queue.shift();
     running++;
     runJob(job).finally(() => {
+      endWork(job);
       running--;
       pump();
     });
@@ -161,6 +162,7 @@ function pump() {
 }
 
 export function enqueue(job) {
+  beginWork(job); // ends when the job has run
   job.status = 'queued';
   job.stage = 'queued';
   persist(job);
@@ -172,16 +174,15 @@ export function queueLength() {
   return queue.length + running;
 }
 
-/** After a restart, jobs that were waiting or running start again. */
-export function resumeQueue() {
-  for (const job of unfinishedJobs()) {
-    for (const state of Object.values(job.formats)) if (state.stage !== 'done') state.stage = 'waiting';
-    enqueue(job);
-  }
+/** A job that was waiting or running when its copy of the app stopped starts again. */
+export function resumePipeline(job) {
+  for (const state of Object.values(job.formats)) if (state.stage !== 'done') state.stage = 'waiting';
+  enqueue(job);
 }
 
 /** Makes one size again (new scene, new check), e.g. when the client doesn't like it. */
 export async function redoFormat(job, formatId) {
+  beginWork(job);
   const files = await jobFiles(job);
   job.formats[formatId] = { stage: 'waiting' };
   delete job.videos[formatId];
@@ -193,7 +194,7 @@ export async function redoFormat(job, formatId) {
     job.formats[formatId].stage = 'error';
     job.formats[formatId].error = 'This size could not be made. Try again.';
   } finally {
-    persist(job);
+    endWork(job);
   }
 }
 

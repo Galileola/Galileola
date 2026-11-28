@@ -5,10 +5,10 @@ import sharp from 'sharp';
 import { ffmpeg, probe } from './tools.js';
 import { startVideo, videoResult } from './fal.js';
 import { renderOverlay } from './typeset.js';
-import { jobFiles, saveFile, persist, filePath } from './jobs.js';
+import { jobFiles, saveFile, persist, filePath, beginWork, endWork } from './jobs.js';
 
 const POLL_MS = 6000;
-const GIVE_UP_MS = 15 * 60 * 1000;
+const GIVE_UP_MS = 25 * 60 * 1000;
 
 // Puts the banner text on the AI video: it fades in after half a second.
 async function addText(job, formatId, rawVideo) {
@@ -45,7 +45,7 @@ async function finish(job, formatId, rawVideo) {
   const finished = await addText(job, formatId, rawVideo);
   video.url = saveFile(job.id, `video-${formatId}-v${job.version}.mp4`, finished);
   video.status = 'done';
-  persist(job);
+  endWork(job);
   console.log(`[${job.id}] video ${formatId}: done (text added in ${((Date.now() - started) / 1000).toFixed(0)}s)`);
 }
 
@@ -54,11 +54,12 @@ function fail(job, formatId, err) {
   const video = job.videos[formatId];
   video.status = 'error';
   video.error = 'The video could not be made. Please try again.';
-  persist(job);
+  endWork(job);
 }
 
 // Waits for the AI video in the background, then adds the text.
 export function followVideo(job, formatId) {
+  beginWork(job); // ends in finish() or fail()
   const video = job.videos[formatId];
   const poll = async () => {
     try {
@@ -94,6 +95,7 @@ function reusableClip(job, formatId) {
 export async function makeVideo(job, formatId) {
   const clip = reusableClip(job, formatId);
   if (clip) {
+    beginWork(job); // ends in finish() or fail()
     job.videos[formatId] = { status: 'finishing', startedAt: Date.now(), reused: true };
     persist(job);
     console.log(`[${job.id}] video ${formatId}: reusing the clip already filmed`);
@@ -111,23 +113,22 @@ export async function makeVideo(job, formatId) {
   followVideo(job, formatId);
 }
 
-/** After a restart, keeps following videos that were still being filmed. */
-export function resumeVideos(jobs) {
-  for (const job of jobs) {
-    if (job.avatar?.status === 'working') {
-      job.avatar.status = 'error';
-      job.avatar.error = 'The presenter video was interrupted by a server restart. Please try again.';
-      persist(job);
-    }
-    for (const [formatId, video] of Object.entries(job.videos || {})) {
-      if (['rendering', 'finishing'].includes(video.status) && video.requestId) {
-        console.log(`[${job.id}] video ${formatId}: still filming, following it again after a restart`);
-        video.status = 'rendering';
-        followVideo(job, formatId);
-      } else if (['starting', 'finishing', 'rendering'].includes(video.status)) {
-        video.status = 'error';
-        video.error = 'The video was interrupted. Please try again.';
-      }
+/** Takes over the videos of a job whose copy of the app stopped. */
+export function resumeVideosOf(job) {
+  for (const [formatId, video] of Object.entries(job.videos || {})) {
+    if (['rendering', 'finishing'].includes(video.status) && video.requestId) {
+      console.log(`[${job.id}] video ${formatId}: still filming, following it again`);
+      video.status = 'rendering';
+      followVideo(job, formatId);
+    } else if (video.status === 'finishing' && video.reused) {
+      makeVideo(job, formatId).catch((err) => {
+        console.error(`[${job.id}] video ${formatId} failed:`, err.message);
+        job.videos[formatId] = { status: 'error', error: 'The video could not be made. Please try again.' };
+        persist(job);
+      });
+    } else if (['starting', 'rendering', 'finishing'].includes(video.status)) {
+      video.status = 'error';
+      video.error = 'The video was interrupted. Please try again.';
     }
   }
 }

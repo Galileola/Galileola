@@ -1,6 +1,6 @@
 import { db, now } from './db.js';
 import { getClient, getSecrets, setSecrets } from './clients.js';
-import { newId, persist, readFile } from './jobs.js';
+import { newId, persist, beginWork, endWork, readFile } from './jobs.js';
 import { writeCaption } from './director.js';
 import path from 'node:path';
 
@@ -276,34 +276,41 @@ export function startPublish(job, { format, kind, targets, caption }, base) {
   const runId = newId(6);
   const run = { status: 'working', format, kind, targets, startedAt: now(), results: [] };
   job.publishRuns = { ...(job.publishRuns || {}), [runId]: run };
+  beginWork(job); // ends when every target is done
   persist(job);
 
   (async () => {
-    const secrets = getSecrets(job.clientId);
-    const mediaKind = kind === 'image' ? 'image' : 'video';
-    const url = `${base}${mediaPath}`;
-    const name = `${job.request.brand || 'Ad'} – ${job.brief?.copy?.headline || ''} (${format})`.slice(0, 120);
-    const file = mediaKind === 'image' ? readFile(job.id, path.basename(mediaPath)) : null;
-    const story = format === 'story' || kind === 'presenter';
-    const text = caption || '';
-    for (const target of targets) {
-      try {
-        let r;
-        if (target === 'facebook') r = await publishMetaPage(secrets.meta, { kind: mediaKind, url, text });
-        else if (target === 'instagram') r = await publishInstagram(secrets.meta, { kind: mediaKind, url, text, story });
-        else if (target === 'meta_ads') r = await publishMetaAds(secrets.meta, { kind: mediaKind, url, file, name });
-        else if (target === 'google_ads') r = await publishGoogleAds(secrets.google, { kind: mediaKind, file, name });
-        else continue;
-        run.results.push({ target, ok: true, ...r });
-      } catch (err) {
-        console.error(`[${job.id}] publish to ${target} failed:`, err.message);
-        run.results.push({ target, ok: false, error: err.userMessage || 'Publishing failed.' });
+    try {
+      const secrets = getSecrets(job.clientId);
+      const mediaKind = kind === 'image' ? 'image' : 'video';
+      const url = `${base}${mediaPath}`;
+      const name = `${job.request.brand || 'Ad'} – ${job.brief?.copy?.headline || ''} (${format})`.slice(0, 120);
+      const file = mediaKind === 'image' ? readFile(job.id, path.basename(mediaPath)) : null;
+      const story = format === 'story' || kind === 'presenter';
+      const text = caption || '';
+      for (const target of targets) {
+        try {
+          let r;
+          if (target === 'facebook') r = await publishMetaPage(secrets.meta, { kind: mediaKind, url, text });
+          else if (target === 'instagram') r = await publishInstagram(secrets.meta, { kind: mediaKind, url, text, story });
+          else if (target === 'meta_ads') r = await publishMetaAds(secrets.meta, { kind: mediaKind, url, file, name });
+          else if (target === 'google_ads') r = await publishGoogleAds(secrets.google, { kind: mediaKind, file, name });
+          else continue;
+          run.results.push({ target, ok: true, ...r });
+        } catch (err) {
+          console.error(`[${job.id}] publish to ${target} failed:`, err.message);
+          run.results.push({ target, ok: false, error: err.userMessage || 'Publishing failed.' });
+        }
+        persist(job);
       }
-      persist(job);
+      run.status = 'done';
+      job.published = [...(job.published || []), ...run.results.map((r) => ({ ...r, format, kind, at: now() }))];
+    } catch (err) {
+      console.error(`[${job.id}] publishing failed:`, err.message);
+      run.status = 'done';
+    } finally {
+      endWork(job);
     }
-    run.status = 'done';
-    job.published = [...(job.published || []), ...run.results.map((r) => ({ ...r, format, kind, at: now() }))];
-    persist(job);
   })();
   return runId;
 }

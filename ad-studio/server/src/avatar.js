@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { ffmpeg, probe } from './tools.js';
 import { writeScript } from './director.js';
 import { speak, presenterImage, talkingAvatar, download } from './fal.js';
-import { jobFiles, saveFile, persist, readFile } from './jobs.js';
+import { jobFiles, saveFile, persist, beginWork, endWork, readFile } from './jobs.js';
 
 // The presenter video: a person (an AI presenter, or a real person from a
 // photo, with their permission) talks about the product for about 12
@@ -68,6 +68,7 @@ export function makeAvatar(job, { mode, gender, photo }) {
   const avatar = { status: 'working', step: 'script', mode, gender, startedAt: Date.now() };
   if (mode === 'photo') avatar.consent = { confirmed: true, at: new Date().toISOString() };
   job.avatar = avatar;
+  beginWork(job); // ends below, when the video is done or failed
   persist(job);
 
   (async () => {
@@ -108,7 +109,7 @@ export function makeAvatar(job, { mode, gender, photo }) {
       avatar.status = 'error';
       avatar.error = err.userMessage || 'The presenter video could not be made. Please try again.';
     } finally {
-      persist(job);
+      endWork(job);
     }
   })();
 }

@@ -15,7 +15,10 @@ export const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(os.homedi
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 export const db = new DatabaseSync(path.join(DATA_DIR, 'adstudio.db'));
+// Hosts such as Hostinger run more than one copy of the app at a time, all
+// using this database: a copy waits for another's write instead of failing.
 db.exec(`
+  PRAGMA busy_timeout = 10000;
   PRAGMA journal_mode = WAL;
   CREATE TABLE IF NOT EXISTS clients (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS client_secrets (client_id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -27,6 +30,14 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS reviews_job ON reviews (job_id);
   CREATE TABLE IF NOT EXISTS oauth_states (state TEXT PRIMARY KEY, data TEXT NOT NULL, created_at TEXT NOT NULL);
 `);
+
+// Which copy of the app is working on a job, and when it last said so.
+for (const column of ['worker TEXT', 'heartbeat INTEGER', 'busy INTEGER NOT NULL DEFAULT 0']) {
+  try {
+    db.exec(`ALTER TABLE jobs ADD COLUMN ${column}`);
+  } catch {} // already there
+}
+db.exec('CREATE INDEX IF NOT EXISTS jobs_busy ON jobs (busy, heartbeat)');
 
 export const now = () => new Date().toISOString();
 

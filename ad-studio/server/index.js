@@ -11,8 +11,8 @@ import { STYLES, STYLE_IDS } from './src/styles.js';
 import { claudeConfigured, CLAUDE_MODEL, writeSlogans } from './src/director.js';
 import { falConfigured, FAL_MODELS } from './src/fal.js';
 import { OUTPUT_DIR, createJob, getJob, listJobs, publicJob, persist, filePath, startHousekeeping, rememberAddress } from './src/jobs.js';
-import { enqueue, queueLength, resumeQueue, retypeset, redoFormat } from './src/pipeline.js';
-import { makeVideo, resumeVideos } from './src/video.js';
+import { enqueue, queueLength, resumePipeline, retypeset, redoFormat } from './src/pipeline.js';
+import { makeVideo, resumeVideosOf } from './src/video.js';
 import { makeAvatar } from './src/avatar.js';
 import { videoTools, checkFfmpeg } from './src/tools.js';
 import { listClients, getClient, publicClient, saveClient, deleteClient } from './src/clients.js';
@@ -457,9 +457,25 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Server error' });
 });
 
-startHousekeeping();
-resumeQueue();
-resumeVideos(listJobs({ limit: 200 }).map((job) => getJob(job.id))); // getJob: tracked as live, so it is kept awake and saved
+// Unfinished work whose copy of the app stopped (a restart, or the host
+// putting a copy to sleep) is taken over here.
+function resumeJob(job) {
+  if (job.status === 'queued' || job.status === 'running') resumePipeline(job);
+  resumeVideosOf(job);
+  if (job.avatar?.status === 'working') {
+    job.avatar.status = 'error';
+    job.avatar.error = 'The presenter video was interrupted by a server restart. Please try again.';
+  }
+  for (const run of Object.values(job.publishRuns || {})) {
+    if (run.status !== 'working') continue;
+    for (const target of run.targets) {
+      if (!run.results.some((r) => r.target === target)) run.results.push({ target, ok: false, error: 'Interrupted by a server restart. Please try again.' });
+    }
+    run.status = 'done';
+  }
+}
+
+startHousekeeping(resumeJob);
 const port = Number(process.env.PORT) || 3000;
 app.listen(port, () => {
   console.log(`Ad Studio server (process ${process.pid}) on port ${port}${hasWeb ? ' with the web app' : ''} (Claude: ${claudeConfigured() ? 'ready' : 'missing key'}, fal.ai: ${falConfigured() ? 'ready' : 'missing key'})`);
