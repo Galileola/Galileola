@@ -254,6 +254,10 @@ export const TARGETS = ['facebook', 'instagram', 'meta_ads', 'google_ads'];
 
 /** Suggested post text for the client's social accounts. */
 export async function suggestCaption(job) {
+  if (job.kind === 'effect') {
+    const e = job.effect || {};
+    return `${e.caption || ''}\n\n${(e.hashtags || []).map((h) => `#${h.replace(/^#/, '')}`).join(' ')}`.trim();
+  }
   const c = await writeCaption({ brief: job.brief, request: job.request, platform: 'Facebook and Instagram' });
   return `${c.caption}\n\n${c.hashtags.map((h) => `#${h.replace(/^#/, '')}`).join(' ')}`.trim();
 }
@@ -270,6 +274,7 @@ export function startPublish(job, { format, kind, targets, caption }, base) {
   let mediaPath;
   if (kind === 'presenter') mediaPath = job.avatar?.status === 'done' ? job.avatar.url : null;
   else if (kind === 'video') mediaPath = job.videos?.[format]?.status === 'done' ? job.videos[format].url : null;
+  else if (kind === 'effect') mediaPath = job.kind === 'effect' && job.status === 'done' ? job.effect?.url : null;
   else mediaPath = job.formats[format]?.stage === 'done' ? job.formats[format].banner : null;
   if (!mediaPath) throw fail('Nothing to publish', 'This ad isn’t finished yet.');
 

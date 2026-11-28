@@ -67,6 +67,7 @@ export const api = {
   caption: (id) => call(`/api/jobs/${id}/caption`, { method: 'POST' }),
   publish: (id, body) => call(`/api/jobs/${id}/publish`, { method: 'POST', body }),
 
+  createEffect: (body) => call('/api/effects', { method: 'POST', body }),
   slogans: (body) => call('/api/slogans', { method: 'POST', body }),
   shopProducts: (body) => call('/api/shop/products', { method: 'POST', body }),
   startBatch: (body) => call('/api/batches', { method: 'POST', body }),
@@ -101,4 +102,15 @@ export const LANGUAGES = [
   { id: 'en', label: 'English' },
   { id: 'ru', label: 'Русский' },
   { id: 'et', label: 'Eesti' },
+];
+
+// Effect videos: one spectacular AI effect around a real shop or product.
+export const EFFECTS = [
+  { id: 'flames', label: 'Flames', hint: 'Huge flames roar up behind the shop or product. The building stays untouched.' },
+  { id: 'giant', label: 'Giant product', hint: 'A gigantic version of the product rises up behind the shop.' },
+  { id: 'splash', label: 'Splash', hint: 'The product bursts into a slow-motion splash of its ingredients.' },
+  { id: 'fireworks', label: 'Fireworks', hint: 'Dusk, fireworks and golden confetti: a grand-opening feeling.' },
+  { id: 'winter', label: 'Winter magic', hint: 'Snow starts falling and warm Christmas lights come on.' },
+  { id: 'storm', label: 'Lightning storm', hint: 'Dark clouds and lightning behind; the shop stays bright and safe.' },
+  { id: 'custom', label: 'Your own idea', hint: 'Describe the effect in your own words.' },
 ];

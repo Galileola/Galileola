@@ -9,6 +9,7 @@ Made for an advertising agency:
 - **Bulk ads:** read the products of a Shopify or WooCommerce shop (or a CSV file) and make one ad per product.
 - **Presenter videos:** an AI presenter (or a real person, from a photo, with their permission) talks about the product for about 12 seconds in the ad language, and the banner closes the video.
 - **Slogans:** ten slogan ideas in different tones, in the client's voice, for any product or straight into an ad's headline.
+- **Effect videos:** a photo of a client's own shop or product with one spectacular AI effect around it (flames behind the building, a giant product, a splash, fireworks, winter magic, a lightning storm, or your own idea), 5 or 10 seconds, with AI sound effects, as a 9:16 Reel or a square post. Claude plans the effect from the photo, Bria Expand continues a landscape photo above and below without changing it, and Kling films it. The building and logo stay intact; the app asks you to confirm the client agreed, and the video should keep the platforms' "AI info" label.
 
 ## What happens to a photo
 
@@ -55,7 +56,7 @@ Hostinger's Business and Cloud plans run Node.js apps. The server folder contain
 
 How it fits Hostinger's limits:
 - **120-second limit:** Hostinger stops any single request after 120 seconds. Long work (making an ad, videos, publishing, bulk orders) runs in the background, and the app checks on it every few seconds.
-- **Sleeping when idle:** Hostinger puts apps to sleep when nobody uses them. While work is in progress, the server visits its own address once a minute to stay awake. If it restarts anyway, unfinished ads start again by themselves; an ad that was halfway through is made again, which can cost a little extra.
+- **Sleeping when idle, and two copies:** Hostinger runs more than one copy of the app at a time, sends each request to any of them, and stops a copy after five minutes without requests. The database is the shared truth: every copy reads the latest state, saves its changes by merging, and writes a heartbeat while it works. When a copy stops in the middle of something, another copy takes it over within about a minute: videos continue where they were (no extra cost), banners that were halfway are made again (a little extra cost), and an interrupted presenter video or publishing run is reported so you can try again.
 - **Data:** clients, ads and pictures are kept in `~/ad-studio-data` in your hosting account, outside the app folder, so redeploying never deletes them. Download a copy now and then with the File Manager.
 - **Video tools:** ffmpeg (used for the text on videos and the presenter video's end card) comes with the app through npm, so the hosting doesn't need it installed.
 
@@ -201,7 +202,8 @@ The app password (`APP_TOKEN`) goes in the `x-app-token` header of every `/api` 
 | POST | `/api/jobs/:id/review` | The client approval link |
 | POST | `/api/jobs/:id/slogans` | Slogan ideas for this ad |
 | POST | `/api/jobs/:id/caption` | Suggested post text |
-| POST | `/api/jobs/:id/publish` | `{ format, kind: 'image' \| 'video' \| 'presenter', targets: ['facebook', 'instagram', 'meta_ads', 'google_ads'], caption }` |
+| POST | `/api/jobs/:id/publish` | `{ format, kind: 'image' \| 'video' \| 'presenter' \| 'effect', targets: ['facebook', 'instagram', 'meta_ads', 'google_ads'], caption }` |
+| POST | `/api/effects` | Effect video: `{ photo \| fromJob, effect: 'flames' \| 'giant' \| 'splash' \| 'fireworks' \| 'winter' \| 'storm' \| 'custom', idea?, product?, clientId?, shape: 'reel' \| 'square', duration: 5 \| 10, sound, language, consent: true }`. Follow it with `GET /api/jobs/:id`. |
 | POST | `/api/slogans` | Slogans without an ad: `{ clientId?, product, offer?, language, photo? }` |
 | POST | `/api/shop/products` | Products from a shop `{ url }` or a CSV `{ csv }` |
 | GET, POST | `/api/batches` | Bulk orders; start one with `{ clientId?, products, offer, style, language, formats }` |

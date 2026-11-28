@@ -10,9 +10,10 @@ import { FORMATS, FORMAT_IDS } from './src/formats.js';
 import { STYLES, STYLE_IDS } from './src/styles.js';
 import { claudeConfigured, CLAUDE_MODEL, writeSlogans } from './src/director.js';
 import { falConfigured, FAL_MODELS } from './src/fal.js';
-import { OUTPUT_DIR, createJob, getJob, listJobs, publicJob, persist, filePath, startHousekeeping, rememberAddress } from './src/jobs.js';
+import { OUTPUT_DIR, createJob, getJob, listJobs, publicJob, persist, filePath, readFile, startHousekeeping, rememberAddress } from './src/jobs.js';
 import { enqueue, queueLength, resumePipeline, retypeset, redoFormat } from './src/pipeline.js';
 import { makeVideo, resumeVideosOf } from './src/video.js';
+import { EFFECTS, EFFECT_IDS, runEffect } from './src/effects.js';
 import { makeAvatar } from './src/avatar.js';
 import { videoTools, checkFfmpeg } from './src/tools.js';
 import { listClients, getClient, publicClient, saveClient, deleteClient } from './src/clients.js';
@@ -245,8 +246,10 @@ app.get('/api/jobs', (req, res) => {
   const jobs = listJobs({ clientId: req.query.client || undefined, limit: Math.min(Number(req.query.limit) || 30, 100) });
   res.json(jobs.map((j) => ({
     id: j.id, createdAt: j.createdAt, status: j.status, clientId: j.clientId, batchId: j.batchId,
-    brand: j.request.brand, headline: j.brief?.copy?.headline || null,
-    thumb: Object.values(j.formats).find((f) => f.banner)?.banner || j.photo,
+    kind: j.kind || 'ad',
+    brand: j.request.brand,
+    headline: j.kind === 'effect' ? `${EFFECTS[j.request.effect]?.label || 'Effect'} video` : j.brief?.copy?.headline || null,
+    thumb: j.effect?.still || Object.values(j.formats).find((f) => f.banner)?.banner || j.photo,
     approval: j.approval?.status || null,
   })));
 });
@@ -362,11 +365,61 @@ app.post('/api/jobs/:id/publish', (req, res) => {
   const b = req.body || {};
   const targets = Array.isArray(b.targets) ? b.targets.filter((t) => TARGETS.includes(t)) : [];
   if (!targets.length) return res.status(400).json({ error: 'Choose where to publish.' });
-  const kind = ['image', 'video', 'presenter'].includes(b.kind) ? b.kind : 'image';
+  const kind = ['image', 'video', 'presenter', 'effect'].includes(b.kind) ? b.kind : 'image';
   try {
     const runId = startPublish(job, { format: b.format, kind, targets, caption: text(b.caption, 2200) }, baseUrl(req));
     res.status(202).json({ runId, job: publicJob(job) });
   } catch (err) {
+    userError(res, err);
+  }
+});
+
+// Effect videos: a photo of a client's shop or product with one spectacular AI effect.
+
+app.post('/api/effects', async (req, res) => {
+  if (requireAi(res)) return;
+  const b = req.body || {};
+  if (b.consent !== true) return res.status(400).json({ error: 'Confirm that this is your client’s own shop or product and that they agreed to the video.' });
+  if (!EFFECT_IDS.includes(b.effect)) return res.status(400).json({ error: 'Choose an effect.' });
+  const idea = text(b.idea, 400);
+  if (b.effect === 'custom' && !idea) return res.status(400).json({ error: 'Describe the effect you want.' });
+  const client = b.clientId ? getClient(b.clientId) : null;
+  if (b.clientId && !client) return res.status(404).json({ error: 'Client not found.' });
+
+  let photo = null;
+  if (b.fromJob) {
+    const source = getJob(String(b.fromJob));
+    photo = source ? readFile(source.id, 'photo.jpg') : null;
+    if (!photo) return res.status(404).json({ error: 'That photo is no longer available.' });
+  } else {
+    if (typeof b.photo !== 'string' || !IMAGE.test(b.photo)) return res.status(400).json({ error: 'Send a JPEG, PNG or WebP photo.' });
+    if (b.photo.length > 16_000_000) return res.status(413).json({ error: 'The photo is too large.' });
+    photo = b.photo;
+  }
+
+  const request = {
+    kind: 'effect',
+    effect: b.effect,
+    idea,
+    product: text(b.product, 300),
+    brand: text(b.brand, 60) || client?.name || '',
+    about: client?.about || '',
+    tone: client?.tone || '',
+    website: client?.website || '',
+    language: LANGS.includes(b.language) ? b.language : client?.language || 'en',
+    shape: b.shape === 'square' ? 'square' : 'reel',
+    duration: Number(b.duration) === 10 ? 10 : 5,
+    sound: b.sound !== false,
+    formats: [],
+  };
+  try {
+    const job = await createJob(request, { photo, clientId: client?.id || null });
+    job.kind = 'effect';
+    job.effect = { consent: { confirmed: true, at: new Date().toISOString() } };
+    runEffect(job);
+    res.status(202).json(publicJob(job));
+  } catch (err) {
+    console.error('Effect video:', err);
     userError(res, err);
   }
 });
@@ -460,7 +513,9 @@ app.use((err, req, res, next) => {
 // Unfinished work whose copy of the app stopped (a restart, or the host
 // putting a copy to sleep) is taken over here.
 function resumeJob(job) {
-  if (job.status === 'queued' || job.status === 'running') resumePipeline(job);
+  if (job.kind === 'effect') {
+    if (job.status === 'queued' || job.status === 'running') runEffect(job);
+  } else if (job.status === 'queued' || job.status === 'running') resumePipeline(job);
   resumeVideosOf(job);
   if (job.avatar?.status === 'working') {
     job.avatar.status = 'error';

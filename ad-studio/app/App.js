@@ -11,9 +11,11 @@ import SettingsScreen from './src/screens/SettingsScreen';
 import { ClientsScreen, ClientScreen } from './src/screens/ClientsScreen';
 import { BulkScreen, BatchScreen } from './src/screens/BulkScreen';
 import { SlogansScreen } from './src/screens/SlogansScreen';
+import { EffectsScreen } from './src/screens/EffectsScreen';
 
 const TABS = [
   { id: 'create', label: 'Create' },
+  { id: 'effects', label: 'Effects' },
   { id: 'clients', label: 'Clients' },
   { id: 'bulk', label: 'Bulk' },
   { id: 'slogans', label: 'Slogans' },
@@ -25,6 +27,7 @@ export default function App() {
   const [screen, setScreen] = useState(null); // a screen on top of the tab: job, client, batch, settings
   const [clients, setClients] = useState([]);
   const [publishing, setPublishing] = useState(null);
+  const [effectFrom, setEffectFrom] = useState(null); // an ad whose photo the Effects tab uses
   const scroll = useRef(null);
 
   const loadClients = useCallback(() => {
@@ -64,6 +67,7 @@ export default function App() {
 
   const switchTab = (id) => {
     setTab(id);
+    setEffectFrom(null);
     go(null);
   };
 
@@ -76,6 +80,11 @@ export default function App() {
   }
 
   const openJob = (id, initial) => go({ name: 'job', id, initial });
+  const effectFromPhoto = (from) => {
+    setEffectFrom(from);
+    setTab('effects');
+    go(null);
+  };
   const back = () => go(null);
 
   let body;
@@ -93,7 +102,7 @@ export default function App() {
       />
     );
   } else if (screen?.name === 'job') {
-    body = <JobScreen key={screen.id} jobId={screen.id} initial={screen.initial} onBack={back} />;
+    body = <JobScreen key={screen.id} jobId={screen.id} initial={screen.initial} onBack={back} onEffect={effectFromPhoto} />;
   } else if (screen?.name === 'client') {
     body = (
       <ClientScreen
@@ -111,6 +120,8 @@ export default function App() {
     body = <ClientsScreen key={clients.length} onOpen={(id) => go({ name: 'client', id })} onNew={() => go({ name: 'client', id: null })} />;
   } else if (tab === 'bulk') {
     body = <BulkScreen clients={clients} onStarted={(id) => go({ name: 'batch', id })} onOpenBatch={(id) => go({ name: 'batch', id })} />;
+  } else if (tab === 'effects') {
+    body = <EffectsScreen clients={clients} from={effectFrom} onCreated={(job) => openJob(job.id, job)} />;
   } else if (tab === 'slogans') {
     body = <SlogansScreen clients={clients} />;
   } else {

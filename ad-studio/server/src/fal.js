@@ -3,6 +3,7 @@ import { fal } from '@fal-ai/client';
 // fal.ai hosts every image and video model the app uses, under one key.
 export const FAL_MODELS = {
   cutout: 'fal-ai/bria/background/remove',
+  expand: 'fal-ai/bria/expand',
   scene: 'openai/gpt-image-2/edit',
   sceneAlt: 'fal-ai/nano-banana-pro/edit',
   video: process.env.VIDEO_MODEL || 'fal-ai/kling-video/v3/pro/image-to-video',
@@ -72,6 +73,24 @@ export async function generateScene({ canvas, mask, prompt, size }) {
   return download(data.images[0].url);
 }
 
+/**
+ * Continues a photo beyond its edges (Bria Expand): the photo itself is kept
+ * exactly, only the area around it is painted. canvas, size and location
+ * are [x, y] pairs in pixels.
+ */
+export async function expandPhoto({ image, canvas, size, location, prompt }) {
+  const { data } = await run(FAL_MODELS.expand, {
+    image_url: dataUri(image, 'image/jpeg'),
+    canvas_size: canvas,
+    original_image_size: size,
+    original_image_location: location,
+    prompt: String(prompt || '').replace(/[^A-Za-z0-9 ,.]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 600),
+    negative_prompt: 'text, letters, watermark, signs, people, blurry, low quality',
+    sync_mode: true,
+  });
+  return download((data.image || data.images?.[0]).url);
+}
+
 /** Second opinion from Nano Banana Pro, used when a GPT Image 2 scene fails the quality check. */
 export async function generateSceneAlt({ canvas, prompt, ratio }) {
   const { data } = await run(FAL_MODELS.sceneAlt, {
@@ -87,14 +106,14 @@ export async function generateSceneAlt({ canvas, prompt, ratio }) {
 }
 
 /** Starts a Kling video from the finished scene. Returns the fal request id. */
-export async function startVideo({ image, prompt, duration = '5' }) {
+export async function startVideo({ image, prompt, duration = '5', audio = false, negative }) {
   const { request_id } = await fal.queue.submit(FAL_MODELS.video, {
     input: {
       prompt,
       start_image_url: dataUri(image, 'image/jpeg'),
-      duration,
-      generate_audio: false,
-      negative_prompt: 'text, letters, captions, watermark, logo changes, product deformation, morphing, melting, extra products, blur, low quality',
+      duration: String(duration),
+      generate_audio: audio,
+      negative_prompt: negative || 'text, letters, captions, watermark, logo changes, product deformation, morphing, melting, extra products, blur, low quality',
     },
   });
   return request_id;

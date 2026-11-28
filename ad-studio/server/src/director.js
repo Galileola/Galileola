@@ -254,3 +254,46 @@ export async function writeCaption({ brief, request, platform }) {
     effort: 'low',
   });
 }
+
+// ---------- Effect videos: a real photo of a shop or product, a spectacular effect ----------
+
+const EffectPlan = z.object({
+  usable: z.boolean().describe('false if the photo shows no clear business, building or product, or mainly shows people'),
+  problem: z.string().describe('if not usable: a short, friendly explanation in the requested language; otherwise empty'),
+  subject: z.string().describe('English. What the photo shows, precisely: the building or product, its signage, colours and surroundings'),
+  extend: z.string().describe('English, one or two sentences. If the photo must be made taller: what continues above and below it (sky, rooftops, pavement, table top), matching the photo'),
+  prompt: z.string().describe('English prompt for the image-to-video model, 70 to 130 words: how the effect builds up and peaks over the given length, the camera movement, the light, and the sound effects'),
+  caption: z.string().describe('post text in the requested language, 1 or 2 short sentences that fit the video, may use one fitting emoji'),
+  hashtags: z.array(z.string()).describe('3 to 6 hashtags without the # sign'),
+});
+
+const EFFECT_SYSTEM = `You are the creative director of an advertising agency. You plan short, scroll-stopping AI effect videos for Reels and TikTok: an image-to-video model starts from a real photo of a client's business (shop, restaurant, building) or product and animates one spectacular effect.
+
+Rules for the video prompt:
+- The client's building, signage, logo and products stay exactly as in the photo: sharp, intact and recognisable from the first to the last frame. Say so in the prompt.
+- Effects happen around, behind or above the subject and never harm it. Fire is a spectacular show behind or above the building, like stage pyrotechnics; the building itself is never burning, damaged, smoking or destroyed.
+- No people in danger, no injuries, no emergency vehicles, no added crowds or faces.
+- Photorealistic and cinematic, physically convincing. One clear idea that starts within the first second, builds up and peaks; the camera may slowly push in, rise or orbit a little.
+- No text, letters or captions appear in the video.
+- Sound: describe matching sound effects only (the roar of flames, whoosh, fizz, crackle, fireworks, wind, thunder). No speech, no singing.
+- Fit the action to the requested length.
+
+The caption is in the requested language, true to the photo and the client: no invented prices, offers or claims.`;
+
+/** Plans an effect video from the photo: the video prompt, how to extend the photo, and a caption. */
+export async function writeEffect({ photo, request, idea }) {
+  const lines = [
+    `Effect: ${idea}`,
+    request.idea && request.effect !== 'custom' ? `Extra wishes from the agency: ${request.idea}` : '',
+    `Length: ${request.duration} seconds. Shape: ${request.shape === 'square' ? 'square 1:1' : 'vertical 9:16 Reel'}.`,
+    `Language for the caption and any problem message: ${LANGUAGES[request.language]}.`,
+    ...brandLines(request),
+    request.product ? `What the client sells: ${request.product}` : '',
+  ];
+  return ask({
+    system: EFFECT_SYSTEM,
+    content: [imageBlock(photo), { type: 'text', text: lines.filter(Boolean).join('\n') }],
+    schema: EffectPlan,
+    effort: 'medium',
+  });
+}

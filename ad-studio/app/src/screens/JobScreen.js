@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, Image, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { C, Card, Title, Label, Hint, Button, Chip, Chips, Field, Note, Bar } from '../theme';
-import { api, fileUrl, FORMATS, STYLES, TARGETS } from '../api';
+import { api, fileUrl, FORMATS, STYLES, TARGETS, EFFECTS } from '../api';
 import { saveToPhotos, share, pickProduct } from '../media';
 import { LinkBox, Checkbox } from '../components';
 import { SloganList } from './SlogansScreen';
@@ -127,6 +127,67 @@ function PublishPanel({ job, format, kind, connections, onPublished }) {
         <Text key={r.target} style={{ color: r.ok ? C.good : C.bad, marginTop: 8 }}>{TARGET_LABEL[r.target]}: {r.ok ? 'done' : r.error}</Text>
       )) : null}
     </View>
+  );
+}
+
+const EFFECT_STAGES = {
+  queued: 'Starting',
+  idea: 'Claude is planning the effect',
+  still: 'Preparing the picture',
+  filming: 'Filming with sound (usually 3–8 minutes)',
+};
+
+/** An effect video: progress, then the video with save, share and publish. */
+function EffectJob({ job, connections, onUpdate, onEffect }) {
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [flash, setFlash] = useState('');
+  const label = EFFECTS.find((e) => e.id === job.request.effect)?.label || 'Effect';
+  const ratio = job.request.shape === 'square' ? 1 : 1080 / 1920;
+  const url = fileUrl(job.effect?.url);
+  const working = job.status === 'running' || job.status === 'queued';
+  const minutes = job.effect?.startedAt ? Math.floor((Date.now() - job.effect.startedAt) / 60000) : 0;
+  const act = async (fn) => {
+    setFlash('');
+    try {
+      const result = await fn();
+      if (typeof result === 'string') setFlash(result);
+    } catch (e) {
+      setFlash(e.message);
+    }
+  };
+
+  return (
+    <Card>
+      <Text style={s.eyebrow}>EFFECT VIDEO</Text>
+      <Title>{label}</Title>
+      {working ? (
+        <View>
+          <View style={s.videoWait}>
+            <ActivityIndicator color={C.gold} />
+            <Text style={{ color: C.soft, marginLeft: 10, flexShrink: 1 }}>
+              {EFFECT_STAGES[job.stage] || 'Working'}{job.stage === 'filming' && minutes >= 1 ? `: ${minutes} min so far…` : '…'}
+            </Text>
+          </View>
+          {job.effect?.still ? <Image source={{ uri: fileUrl(job.effect.still) }} style={{ width: '100%', aspectRatio: ratio, borderRadius: 12, marginTop: 12, backgroundColor: C.sunk }} resizeMode="contain" /> : null}
+          <Hint style={{ marginTop: 12 }}>You can leave this screen; the video will be under Recent ads.</Hint>
+        </View>
+      ) : null}
+      {job.status === 'error' ? <Note kind="bad">{job.error}</Note> : null}
+      {job.status === 'done' && url ? (
+        <View>
+          <VideoPlayer url={url} ratio={ratio} withSound />
+          <View style={s.actions}>
+            <Button small label="Save video" onPress={() => act(() => saveToPhotos(url))} style={s.action} />
+            <Button small kind="secondary" label="Share" onPress={() => act(() => share(url))} style={s.action} />
+            <Button small kind="secondary" label="Publish" onPress={() => setPublishOpen((v) => !v)} style={s.action} />
+          </View>
+          {publishOpen ? <PublishPanel job={job} format="reel" kind="effect" connections={connections} onPublished={onUpdate} /> : null}
+          {flash ? <Hint style={{ marginTop: 10, color: C.good }}>{flash}</Hint> : null}
+          <Hint style={{ marginTop: 10 }}>Made with AI: keep Facebook’s and Instagram’s “AI info” label on when you post. You can add music from their library in the app when posting.</Hint>
+        </View>
+      ) : null}
+      {!working ? <Button kind="secondary" label="Another effect with this photo" onPress={() => onEffect?.({ id: job.id, photo: job.photo })} style={{ marginTop: 14 }} /> : null}
+    </Card>
   );
 }
 
@@ -359,7 +420,7 @@ function EditText({ job, onSaved }) {
   );
 }
 
-export default function JobScreen({ jobId, initial, onBack, onUpdate }) {
+export default function JobScreen({ jobId, initial, onBack, onUpdate, onEffect }) {
   const [job, setJob] = useState(initial || null);
   const [connections, setConnections] = useState(null);
   const [error, setError] = useState('');
@@ -426,7 +487,9 @@ export default function JobScreen({ jobId, initial, onBack, onUpdate }) {
       {!job ? <ActivityIndicator color={C.gold} style={{ marginTop: 40 }} /> : null}
       {error ? <Note kind="bad">{error}</Note> : null}
 
-      {job?.status === 'running' || job?.status === 'queued' ? (
+      {job?.kind === 'effect' ? <EffectJob job={job} connections={connections} onUpdate={refresh} onEffect={onEffect} /> : null}
+
+      {job?.kind !== 'effect' && (job?.status === 'running' || job?.status === 'queued') ? (
         <Card>
           <Title>Making your ad</Title>
           <Bar value={progress(job)} />
@@ -442,7 +505,7 @@ export default function JobScreen({ jobId, initial, onBack, onUpdate }) {
         </Card>
       ) : null}
 
-      {job?.status === 'error' ? <Note kind="bad">{job.error}</Note> : null}
+      {job?.kind !== 'effect' && job?.status === 'error' ? <Note kind="bad">{job.error}</Note> : null}
 
       {job?.brief && job.status === 'done' ? (
         <Card>
@@ -456,9 +519,16 @@ export default function JobScreen({ jobId, initial, onBack, onUpdate }) {
         ? formats.map((f) => <FormatCard key={f.id} job={job} format={f} onAction={onAction(f.id)} flash={flash[f.id]} connections={connections} onUpdate={refresh} />)
         : null}
 
-      {job?.status === 'done' ? <EditText key={job.version} job={job} onSaved={refresh} /> : null}
-      {job?.status === 'done' ? <ApprovalCard job={job} onUpdate={refresh} /> : null}
-      {job?.status === 'done' ? <PresenterCard job={job} connections={connections} onUpdate={refresh} /> : null}
+      {job?.status === 'done' && job.kind !== 'effect' && job.brief ? <EditText key={job.version} job={job} onSaved={refresh} /> : null}
+      {job?.status === 'done' && job.kind !== 'effect' ? <ApprovalCard job={job} onUpdate={refresh} /> : null}
+      {job?.status === 'done' && job.kind !== 'effect' ? <PresenterCard job={job} connections={connections} onUpdate={refresh} /> : null}
+      {job?.status === 'done' && job.kind !== 'effect' && onEffect ? (
+        <Card>
+          <Title>Effect video</Title>
+          <Hint style={{ marginBottom: 12 }}>The same photo with a spectacular AI effect (flames, a giant product, a splash, fireworks…) for Reels and TikTok.</Hint>
+          <Button kind="secondary" label="Make an effect video from this photo" onPress={() => onEffect({ id: job.id, photo: job.photo })} />
+        </Card>
+      ) : null}
     </View>
   );
 }
