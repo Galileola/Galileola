@@ -14,7 +14,7 @@ import { OUTPUT_DIR, createJob, getJob, listJobs, publicJob, persist, filePath, 
 import { enqueue, queueLength, resumeQueue, retypeset, redoFormat } from './src/pipeline.js';
 import { makeVideo, resumeVideos } from './src/video.js';
 import { makeAvatar } from './src/avatar.js';
-import { videoTools } from './src/tools.js';
+import { videoTools, checkFfmpeg } from './src/tools.js';
 import { listClients, getClient, publicClient, saveClient, deleteClient } from './src/clients.js';
 import { reviewToken, getReview, decide, reviewPage, expiredPage } from './src/review.js';
 import { readShop, parseCsv } from './src/shop.js';
@@ -300,6 +300,8 @@ app.post('/api/jobs/:id/video', async (req, res) => {
   if (job.formats[formatId]?.stage !== 'done') return res.status(409).json({ error: 'Make the banner for this size first.' });
   const current = job.videos[formatId]?.status;
   if (current && current !== 'error' && current !== 'done') return res.status(409).json({ error: 'This video is already being made.' });
+  if (videoTools().ready === false) await checkFfmpeg(); // it may have been busy only for a moment
+  if (videoTools().ready === false) return res.status(503).json({ error: 'Videos can’t be made on this server right now. Please try again in a few minutes.' });
   try {
     await makeVideo(job, formatId);
   } catch (err) {

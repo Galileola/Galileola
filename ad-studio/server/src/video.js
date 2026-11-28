@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { ffmpeg, probe } from './tools.js';
 import { startVideo, videoResult } from './fal.js';
 import { renderOverlay } from './typeset.js';
-import { jobFiles, saveFile, persist } from './jobs.js';
+import { jobFiles, saveFile, persist, filePath } from './jobs.js';
 
 const POLL_MS = 6000;
 const GIVE_UP_MS = 15 * 60 * 1000;
@@ -37,6 +37,24 @@ async function addText(job, formatId, rawVideo) {
   }
 }
 
+// Adds the text to the AI clip and saves the finished video.
+async function finish(job, formatId, rawVideo) {
+  const video = job.videos[formatId];
+  video.status = 'finishing';
+  const finished = await addText(job, formatId, rawVideo);
+  video.url = saveFile(job.id, `video-${formatId}-v${job.version}.mp4`, finished);
+  video.status = 'done';
+  persist(job);
+}
+
+function fail(job, formatId, err) {
+  console.error(`[${job.id}] video ${formatId} failed:`, err.message);
+  const video = job.videos[formatId];
+  video.status = 'error';
+  video.error = 'The video could not be made. Please try again.';
+  persist(job);
+}
+
 // Waits for the AI video in the background, then adds the text.
 export function followVideo(job, formatId) {
   const video = job.videos[formatId];
@@ -48,24 +66,36 @@ export function followVideo(job, formatId) {
         setTimeout(poll, POLL_MS);
         return;
       }
-      video.status = 'finishing';
       saveFile(job.id, `video-${formatId}-clean.mp4`, result.video);
-      const finished = await addText(job, formatId, result.video);
-      video.url = saveFile(job.id, `video-${formatId}-v${job.version}.mp4`, finished);
-      video.status = 'done';
-      persist(job);
+      await finish(job, formatId, result.video);
     } catch (err) {
-      console.error(`[${job.id}] video ${formatId} failed:`, err.message);
-      video.status = 'error';
-      video.error = 'The video could not be made. Please try again.';
-      persist(job);
+      fail(job, formatId, err);
     }
   };
   setTimeout(poll, POLL_MS);
 }
 
+// The AI clip (without text) is kept. If it was made from the picture that
+// is in the banner now, a new try only adds the text again: no new AI video
+// is ordered, so it is quick and costs nothing.
+function reusableClip(job, formatId) {
+  const clip = filePath(`/files/${job.id}/video-${formatId}-clean.mp4`);
+  const scene = filePath(job.formats[formatId]?.scene);
+  try {
+    if (clip && scene && fs.statSync(clip).mtimeMs >= fs.statSync(scene).mtimeMs) return fs.readFileSync(clip);
+  } catch {}
+  return null;
+}
+
 /** Starts a video ad for one finished format and follows it in the background. */
 export async function makeVideo(job, formatId) {
+  const clip = reusableClip(job, formatId);
+  if (clip) {
+    job.videos[formatId] = { status: 'finishing', startedAt: Date.now(), reused: true };
+    persist(job);
+    finish(job, formatId, clip).catch((err) => fail(job, formatId, err));
+    return;
+  }
   const files = await jobFiles(job);
   const image = await sharp(files.scenes[formatId]).jpeg({ quality: 92 }).toBuffer();
   const prompt = `${job.brief.video.motion} The ${job.brief.product.name} stays perfectly still, sharp and unchanged, with its label exactly as it is. No text appears.`;
@@ -88,7 +118,7 @@ export function resumeVideos(jobs) {
       if (['rendering', 'finishing'].includes(video.status) && video.requestId) {
         video.status = 'rendering';
         followVideo(job, formatId);
-      } else if (video.status === 'starting') {
+      } else if (['starting', 'finishing', 'rendering'].includes(video.status)) {
         video.status = 'error';
         video.error = 'The video was interrupted. Please try again.';
       }
