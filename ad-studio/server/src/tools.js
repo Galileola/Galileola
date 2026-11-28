@@ -82,7 +82,10 @@ export async function probe(file) {
     try {
       await run(FFMPEG, ['-hide_banner', '-threads', '1', '-i', file], { maxBuffer: 5 * 1024 * 1024 });
     } catch (err) {
-      report = err.stderr || ''; // ffmpeg exits with an error when given no output; the report is still there
+      // ffmpeg exits with an error when given no output; the report is still
+      // there. Some hosts (Hostinger) leave err.stderr empty and put it only
+      // in the message, so read both.
+      report = `${err.stderr || ''}\n${err.message || ''}`;
       failure = err;
     }
     const d = /Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/.exec(report);
