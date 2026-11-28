@@ -24,7 +24,14 @@ const FORMAT_STAGES = {
   error: 'Failed',
 };
 
-const VIDEO_STAGES = { starting: 'Starting…', rendering: 'Filming (about 3 minutes)…', finishing: 'Adding the text…' };
+const VIDEO_STAGES = { starting: 'Starting…', rendering: 'Filming (usually 3–8 minutes)', finishing: 'Adding the text…' };
+
+function videoLabel(video) {
+  const label = VIDEO_STAGES[video.status];
+  if (video.status !== 'rendering' || !video.startedAt) return label;
+  const minutes = Math.floor((Date.now() - video.startedAt) / 60000);
+  return minutes >= 1 ? `${label}: ${minutes} min so far…` : `${label}…`;
+}
 
 function progress(job) {
   if (job.status === 'queued') return 0.03;
@@ -288,7 +295,7 @@ function FormatCard({ job, format, onAction, flash, connections, onUpdate }) {
           ) : video && VIDEO_STAGES[video.status] ? (
             <View style={s.videoWait}>
               <ActivityIndicator color={C.gold} />
-              <Text style={{ color: C.soft, marginLeft: 10 }}>{VIDEO_STAGES[video.status]}</Text>
+              <Text style={{ color: C.soft, marginLeft: 10, flexShrink: 1 }}>{videoLabel(video)}</Text>
             </View>
           ) : (
             <View>

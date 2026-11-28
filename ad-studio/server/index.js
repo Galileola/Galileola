@@ -459,8 +459,8 @@ app.use((err, req, res, next) => {
 
 startHousekeeping();
 resumeQueue();
-resumeVideos(listJobs({ limit: 200 }));
+resumeVideos(listJobs({ limit: 200 }).map((job) => getJob(job.id))); // getJob: tracked as live, so it is kept awake and saved
 const port = Number(process.env.PORT) || 3000;
 app.listen(port, () => {
-  console.log(`Ad Studio server on port ${port}${hasWeb ? ' with the web app' : ''} (Claude: ${claudeConfigured() ? 'ready' : 'missing key'}, fal.ai: ${falConfigured() ? 'ready' : 'missing key'})`);
+  console.log(`Ad Studio server (process ${process.pid}) on port ${port}${hasWeb ? ' with the web app' : ''} (Claude: ${claudeConfigured() ? 'ready' : 'missing key'}, fal.ai: ${falConfigured() ? 'ready' : 'missing key'})`);
 });

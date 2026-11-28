@@ -41,10 +41,12 @@ async function addText(job, formatId, rawVideo) {
 async function finish(job, formatId, rawVideo) {
   const video = job.videos[formatId];
   video.status = 'finishing';
+  const started = Date.now();
   const finished = await addText(job, formatId, rawVideo);
   video.url = saveFile(job.id, `video-${formatId}-v${job.version}.mp4`, finished);
   video.status = 'done';
   persist(job);
+  console.log(`[${job.id}] video ${formatId}: done (text added in ${((Date.now() - started) / 1000).toFixed(0)}s)`);
 }
 
 function fail(job, formatId, err) {
@@ -66,6 +68,7 @@ export function followVideo(job, formatId) {
         setTimeout(poll, POLL_MS);
         return;
       }
+      console.log(`[${job.id}] video ${formatId}: filmed in ${Math.round((Date.now() - video.startedAt) / 1000)}s`);
       saveFile(job.id, `video-${formatId}-clean.mp4`, result.video);
       await finish(job, formatId, result.video);
     } catch (err) {
@@ -93,6 +96,7 @@ export async function makeVideo(job, formatId) {
   if (clip) {
     job.videos[formatId] = { status: 'finishing', startedAt: Date.now(), reused: true };
     persist(job);
+    console.log(`[${job.id}] video ${formatId}: reusing the clip already filmed`);
     finish(job, formatId, clip).catch((err) => fail(job, formatId, err));
     return;
   }
@@ -103,6 +107,7 @@ export async function makeVideo(job, formatId) {
   job.videos[formatId].requestId = await startVideo({ image, prompt });
   job.videos[formatId].status = 'rendering';
   persist(job);
+  console.log(`[${job.id}] video ${formatId}: filming started`);
   followVideo(job, formatId);
 }
 
@@ -116,6 +121,7 @@ export function resumeVideos(jobs) {
     }
     for (const [formatId, video] of Object.entries(job.videos || {})) {
       if (['rendering', 'finishing'].includes(video.status) && video.requestId) {
+        console.log(`[${job.id}] video ${formatId}: still filming, following it again after a restart`);
         video.status = 'rendering';
         followVideo(job, formatId);
       } else if (['starting', 'finishing', 'rendering'].includes(video.status)) {
