@@ -5,7 +5,7 @@ AI ad platform: product link -> ad copy, image ads (feed/story/post), video ad j
 ## Run
     npm install
     npm start        # http://localhost:3000
-    npm test         # optimizer rules, Claude request shape (against a local fake API), backend smoke test
+    npm test         # dictionary completeness, optimizer rules, Claude request shape (local fake API), backend smoke test
 
 With no keys it runs fully in test mode (banner shows which parts). Copy `.env.example` to set real keys.
 
@@ -16,6 +16,13 @@ least 2 running ads have enough impressions and its click rate is clearly below 
 ad set's daily budget, pausing one moves its share to the others. The optimizer only pauses: it never turns anything on,
 never raises a budget and always keeps one ad running. Thresholds are in `config/markets.json` under `optimizer`
 (`minImpressions`, `pauseBelowBestCtrShare`, `everyMinutes`). In test mode time runs faster (`META_MOCK_SPEED`).
+
+## Languages
+The app itself is in English, Estonian, Russian and Finnish (`public/i18n.js`). It starts in the browser's language and
+each client can change it in Settings ("App language"); the choice is saved on their account. This is separate from the
+language their ads are written in, which comes from the market (or the ad language field) in Settings.
+To add a language: add it to `uiLanguages` in `config/markets.json` and a block in `public/i18n.js`; `npm test` lists
+every missing key. Have a native speaker review the texts before launch.
 
 ## Prices
 Credit packs list a price per currency in `config/markets.json` (`prices`). A client pays in their own currency when

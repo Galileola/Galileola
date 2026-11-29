@@ -18,7 +18,7 @@ function credit(user, amount, reason) {
 // Debit first, refund if the work throws.
 async function charged(user, amount, reason, fn) {
   if (!debit(user, amount, reason)) {
-    const e = new Error('Not enough credits'); e.status = 402; throw e;
+    throw Object.assign(new Error('Not enough credits'), { status: 402, code: 'no_credits' });
   }
   try { return await fn(); } catch (err) { credit(user, amount, 'refund: ' + reason); throw err; }
 }

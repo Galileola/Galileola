@@ -19,11 +19,15 @@ const srv = app.listen(0, async () => {
     const cfg = await call('GET', '/api/config');
     assert(cfg.markets.EE && cfg.markets.FI, 'markets served');
 
-    await call('POST', '/api/register', { email: 'bad', password: 'longenough1' }, 400);
-    const reg = await call('POST', '/api/register', { email: 'a@b.co', password: 'longenough1' });
+    assert.deepStrictEqual(cfg.uiLanguages, ['en', 'et', 'ru', 'fi']);
+    assert.strictEqual((await call('POST', '/api/register', { email: 'bad', password: 'longenough1' }, 400)).code, 'email_invalid');
+    const short = await call('POST', '/api/register', { email: 'x@y.co', password: 'short' }, 400);
+    assert.deepStrictEqual([short.code, short.vars], ['password_short', { min: 8 }]);
+    const reg = await call('POST', '/api/register', { email: 'a@b.co', password: 'longenough1', uiLang: 'fi' });
+    assert.strictEqual(reg.user.uiLang, 'fi', 'app language saved at sign-up');
     token = reg.token;
     await call('POST', '/api/register', { email: 'a@b.co', password: 'longenough1' }, 409);
-    await call('POST', '/api/login', { email: 'a@b.co', password: 'wrong-pass' }, 401);
+    assert.strictEqual((await call('POST', '/api/login', { email: 'a@b.co', password: 'wrong-pass' }, 401)).code, 'wrong_login');
     const lg = await call('POST', '/api/login', { email: 'a@b.co', password: 'longenough1' });
     token = lg.token;
     await call('GET', '/api/me');
@@ -31,15 +35,18 @@ const srv = app.listen(0, async () => {
     const me = await call('PATCH', '/api/me', { market: 'FI', business: 'Test Oy' });
     assert.strictEqual(me.market, 'FI');
     await call('PATCH', '/api/me', { market: 'ZZ' }, 400);
+    assert.strictEqual((await call('PATCH', '/api/me', { uiLang: 'xx' }, 400)).code, 'unknown_language');
+    assert.strictEqual((await call('PATCH', '/api/me', { uiLang: 'et' })).uiLang, 'et');
     await call('PATCH', '/api/me', { brandColor: 'red' }, 400);
     const bc = await call('PATCH', '/api/me', { brandColor: '#12ab34' });
     assert.strictEqual(bc.brandColor, '#12ab34');
 
     const c = await call('POST', '/api/campaigns', { name: 'Wool socks', description: 'Warm wool socks for winter' });
     // SSRF guard: literal private IPs, IPv6 loopback, carrier-grade NAT, and a hostname that resolves to loopback
-    for (const url of ['http://127.0.0.1:1/x', 'http://[::1]/x', 'http://100.64.0.1/x', 'http://localhost:1/x', 'file:///etc/passwd']) {
-      await call('POST', '/api/campaigns', { url }, 400);
+    for (const url of ['http://127.0.0.1:1/x', 'http://[::1]/x', 'http://100.64.0.1/x', 'http://localhost:1/x']) {
+      assert.strictEqual((await call('POST', '/api/campaigns', { url }, 400)).code, 'url_blocked', url);
     }
+    assert.strictEqual((await call('POST', '/api/campaigns', { url: 'file:///etc/passwd' }, 400)).code, 'url_scheme');
     await call('POST', '/api/campaigns/' + c.id + '/launch', { dailyBudget: 5, days: 3 }, 400); // nothing generated yet
 
     let r = await call('POST', `/api/campaigns/${c.id}/copy`);
@@ -62,7 +69,8 @@ const srv = app.listen(0, async () => {
     const html = await (await fetch(base + '/p/' + c.id)).text();
     assert(html.includes('Edited &lt;b&gt;hero') && !html.includes('<b>hero'), 'page output escaped');
 
-    await call('POST', `/api/campaigns/${c.id}/launch`, { dailyBudget: 0, days: 3 }, 400);
+    const budgetErr = await call('POST', `/api/campaigns/${c.id}/launch`, { dailyBudget: 0, days: 3 }, 400);
+    assert.deepStrictEqual([budgetErr.code, budgetErr.vars], ['budget_range', { min: 1, max: 500, currency: 'EUR' }]);
     const l = await call('POST', `/api/campaigns/${c.id}/launch`, { dailyBudget: 5, days: 3, copyIndexes: [0, 1, 2] });
     assert(l.launch.mock);
     assert.strictEqual(l.launch.status, 'PAUSED', 'campaign created paused, like the real one');
@@ -76,11 +84,14 @@ const srv = app.listen(0, async () => {
     assert.strictEqual(o.ads.length, 3);
     assert.strictEqual(o.recommendation.action, 'none');
     assert(/Collecting data/.test(o.recommendation.reason), o.recommendation.reason);
+    assert.deepStrictEqual([o.recommendation.code, o.recommendation.vars], ['collecting', { min: 1000 }]);
     let r2 = await call('POST', `/api/campaigns/${c.id}/optimize`);
     assert.strictEqual(r2.applied, false, 'nothing paused before there is data');
     state.campaigns.find((x) => x.id === c.id).launch.launchedAt -= 2 * 3600000; // simulate time passing
     o = await call('GET', `/api/campaigns/${c.id}/ads`);
     assert.strictEqual(o.recommendation.action, 'pause', o.recommendation.reason);
+    assert.strictEqual(o.recommendation.code, 'pause');
+    assert.strictEqual(o.recommendation.vars.headline, l.launch.ads[2].headline);
     const weakest = o.recommendation.adId;
     assert.strictEqual(weakest, l.launch.ads[2].id, 'weakest test ad is paused');
     r2 = await call('POST', `/api/campaigns/${c.id}/optimize`);
@@ -100,18 +111,18 @@ const srv = app.listen(0, async () => {
 
     // credits: 30 - 1 - 3 - 20 - 5 = 1, next video must be refused
     const c2 = await call('POST', '/api/campaigns', { name: 'X', description: 'Y' });
-    await call('POST', `/api/campaigns/${c2.id}/images`, {}, 402);
+    assert.strictEqual((await call('POST', `/api/campaigns/${c2.id}/images`, {}, 402)).code, 'no_credits');
     const buy = await call('POST', '/api/billing/checkout', { packId: 'pack100' });
     assert.strictEqual(buy.credits, 101);
 
     // isolation: another user cannot see this campaign
     const other = await call('POST', '/api/register', { email: 'c@d.co', password: 'longenough1' });
     token = other.token;
-    await call('GET', '/api/campaigns/' + c.id, null, 404);
+    assert.strictEqual((await call('GET', '/api/campaigns/' + c.id, null, 404)).code, 'campaign_not_found');
     await call('GET', `/api/campaigns/${c.id}/ads`, null, 404);
     await call('POST', `/api/campaigns/${c.id}/optimize`, null, 404);
     token = '';
-    await call('GET', '/api/me', null, 401);
+    assert.strictEqual((await call('GET', '/api/me', null, 401)).code, 'not_signed_in');
 
     console.log('SMOKE OK');
     srv.close(); process.exit(0);

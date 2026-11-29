@@ -3,6 +3,44 @@
   const S = { token: null, user: null, cfg: null, tab: 'copy' };
   try { S.token = localStorage.getItem('af_token'); } catch (e) { /* storage blocked */ }
 
+  // ---------- language ----------
+  // App language: the user's saved choice, else this browser's last choice, else the browser language, else English.
+  const I = window.I18N;
+  let lang = 'en';
+  function pickLang(...candidates) {
+    for (const c of candidates) { const l = String(c || '').toLowerCase().slice(0, 2); if (I.dict[l]) return l; }
+    return 'en';
+  }
+  function setLang(l) {
+    lang = pickLang(l);
+    document.documentElement.lang = lang;
+    try { localStorage.setItem('af_lang', lang); } catch (e) { /* ignore */ }
+  }
+  let saved = null;
+  try { saved = localStorage.getItem('af_lang'); } catch (e) { /* ignore */ }
+  setLang(pickLang(saved, ...(navigator.languages || [navigator.language])));
+
+  const has = (key) => key in I.dict.en;
+  const num = (v) => new Intl.NumberFormat(lang, { maximumFractionDigits: 2 }).format(v);
+  // t('key', { n: 3, name: 'x' }): {name} placeholders; plural objects pick their form from vars.n.
+  function t(key, vars = {}) {
+    let s = (I.dict[lang] && I.dict[lang][key]) ?? I.dict.en[key];
+    if (s == null) return key;
+    if (typeof s === 'object') s = s[new Intl.PluralRules(lang).select(vars.n)] ?? s.other;
+    return s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? (typeof vars[k] === 'number' ? num(vars[k]) : String(vars[k])) : m));
+  }
+  const credits = (n) => t('credits.n', { n });
+  function marketName(code) {
+    if (has('market.' + code)) return t('market.' + code);
+    try { return new Intl.DisplayNames([lang], { type: 'region' }).of(code); } catch (e) { return S.cfg.markets[code].name; }
+  }
+  function languageName(code) {
+    try { return new Intl.DisplayNames([lang], { type: 'language' }).of(code); } catch (e) { return code; }
+  }
+  function langSelect(value) {
+    return h('select', {}, ...S.cfg.uiLanguages.filter((l) => I.dict[l]).map((l) => h('option', { value: l, selected: l === value }, I.names[l])));
+  }
+
   // ---------- helpers ----------
   function h(tag, props, ...kids) {
     const el = document.createElement(tag);
@@ -16,9 +54,9 @@
     return el;
   }
   function toast(msg) {
-    const t = document.getElementById('toast');
-    t.textContent = msg; t.classList.add('show');
-    setTimeout(() => t.classList.remove('show'), 2800);
+    const el = document.getElementById('toast');
+    el.textContent = msg; el.classList.add('show');
+    setTimeout(() => el.classList.remove('show'), 2800);
   }
   async function api(method, path, body) {
     const r = await fetch('/api' + path, {
@@ -26,8 +64,8 @@
       body: body ? JSON.stringify(body) : undefined,
     });
     const j = await r.json().catch(() => ({}));
-    if (r.status === 401 && S.token) { signOut(); throw new Error('Session expired'); }
-    if (!r.ok) throw new Error(j.error || 'Request failed');
+    if (r.status === 401 && S.token) { signOut(); throw new Error(t('err.session_expired')); }
+    if (!r.ok) throw new Error(j.code && has('err.' + j.code) ? t('err.' + j.code, j.vars || {}) : j.error || t('err.request_failed'));
     return j;
   }
   // Run an action on a button: disable it, show errors as toast.
@@ -45,64 +83,79 @@
   const field = (label, input) => h('div', {}, h('label', {}, label), input);
   function setCredits(n) { S.user.credits = n; document.getElementById('credits').textContent = n; }
   const cost = (k) => S.cfg.creditCosts[k];
+  const withCost = (label, k) => `${label} (${credits(cost(k))})`;
   const userCurrency = () => S.user.currency || S.cfg.markets[S.user.market].currency;
   // Same rule as the server: the client's currency if the pack lists it, otherwise the billing currency.
   function priceFor(pack) {
     const cur = pack.prices[userCurrency()] != null ? userCurrency() : S.cfg.billingCurrency;
-    return pack.prices[cur] + ' ' + cur;
+    return new Intl.NumberFormat(lang, { style: 'currency', currency: cur }).format(pack.prices[cur]);
+  }
+  function ledgerLabel(reason) {
+    const map = { 'signup bonus': 'ledger.signup', copy: 'copy.title', images: 'tab.images', video: 'tab.video', 'sales page': 'tab.page' };
+    if (map[reason]) return t(map[reason]);
+    if (reason.startsWith('refund: ')) return t('ledger.refund', { what: ledgerLabel(reason.slice(8)) });
+    if (reason.startsWith('mock purchase') || reason.startsWith('stripe:')) return t('ledger.purchase');
+    return reason;
   }
   function signOut() {
     S.token = null; S.user = null;
     try { localStorage.removeItem('af_token'); } catch (e) { /* ignore */ }
     location.hash = '#/auth'; route();
   }
+  function signedIn(r) {
+    S.token = r.token; S.user = r.user;
+    if (S.user.uiLang) setLang(S.user.uiLang);
+    try { localStorage.setItem('af_token', r.token); } catch (e) { /* ignore */ }
+  }
 
   // ---------- views ----------
   function authView() {
     let mode = 'login';
     const wrap = h('div', { class: 'card' });
+    const pick = langSelect(lang);
+    pick.addEventListener('change', () => { setLang(pick.value); route(); });
     const draw = () => {
       const email = h('input', { type: 'email', autocomplete: 'email', required: true });
       const pw = h('input', { type: 'password', autocomplete: mode === 'login' ? 'current-password' : 'new-password', minlength: 8, required: true });
       const err = h('p', { class: 'err' });
-      const form = h('form', {}, field('Email', email), field('Password (min 8 characters)', pw), err);
-      const go = h('button', { type: 'submit' }, mode === 'login' ? 'Sign in' : 'Create account');
+      const form = h('form', {}, field(t('auth.email'), email), field(t('auth.password'), pw), err);
+      const go = h('button', { type: 'submit' }, mode === 'login' ? t('auth.signin') : t('auth.register'));
       form.append(go);
       form.addEventListener('submit', async (ev) => {
         ev.preventDefault(); go.disabled = true; err.textContent = '';
         try {
-          const r = await api('POST', mode === 'login' ? '/login' : '/register', { email: email.value, password: pw.value });
-          S.token = r.token; S.user = r.user;
-          try { localStorage.setItem('af_token', r.token); } catch (e) { /* ignore */ }
+          const r = await api('POST', mode === 'login' ? '/login' : '/register', { email: email.value, password: pw.value, uiLang: lang });
+          signedIn(r);
           location.hash = mode === 'login' ? '#/' : '#/settings'; route();
         } catch (e) { err.textContent = e.message; go.disabled = false; }
       });
       wrap.replaceChildren(
-        h('h2', {}, mode === 'login' ? 'Sign in' : 'Create your account'), form,
-        h('button', { class: 'ghost', type: 'button', onclick: () => { mode = mode === 'login' ? 'register' : 'login'; draw(); } }, mode === 'login' ? 'New here? Create account' : 'Have an account? Sign in')
+        h('h2', {}, mode === 'login' ? t('auth.signin') : t('auth.registerTitle')), form,
+        h('button', { class: 'ghost', type: 'button', onclick: () => { mode = mode === 'login' ? 'register' : 'login'; draw(); } }, mode === 'login' ? t('auth.toRegister') : t('auth.toSignin'))
       );
     };
     draw();
-    return [h('h1', {}, 'Ads and sales pages from a product link'), wrap];
+    return [h('h1', {}, t('auth.title')), wrap, h('div', { class: 'card' }, field(t('lang.label'), pick))];
   }
 
   async function listView() {
     const camps = await api('GET', '/campaigns');
     const url = h('input', { type: 'url', placeholder: 'https://your-shop.com/product' });
-    const name = h('input', { placeholder: 'Product name (optional if link is given)', maxlength: 80 });
-    const desc = h('textarea', { placeholder: 'What is it, who is it for, why is it good?', maxlength: 1500 });
-    const aud = h('input', { placeholder: 'Audience, e.g. truck drivers, new parents', maxlength: 200 });
-    const tone = h('select', {}, ...['friendly', 'professional', 'playful', 'urgent', 'luxury'].map((t) => h('option', { value: t }, t)));
-    const go = button('Create campaign', async () => {
+    const name = h('input', { placeholder: t('list.namePh'), maxlength: 80 });
+    const desc = h('textarea', { placeholder: t('list.descPh'), maxlength: 1500 });
+    const aud = h('input', { placeholder: t('list.audiencePh'), maxlength: 200 });
+    // Tone values stay English: they go into the AI brief. Only the labels are translated.
+    const tone = h('select', {}, ...['friendly', 'professional', 'playful', 'urgent', 'luxury'].map((v) => h('option', { value: v }, t('tone.' + v))));
+    const go = button(t('list.create'), async () => {
       const c = await api('POST', '/campaigns', { url: url.value, name: name.value, description: desc.value, audience: aud.value, tone: tone.value });
       location.hash = '#/c/' + c.id;
     });
     return [
-      h('h1', {}, 'New campaign'),
-      h('div', { class: 'card' }, field('Product link', url), h('p', { class: 'muted' }, 'or describe it:'), field('Name', name), field('Description', desc),
-        h('div', { class: 'row' }, field('Audience', aud), field('Tone', tone)), go),
-      h('h1', {}, 'Your campaigns'),
-      h('div', { class: 'list' }, camps.length ? camps.map((c) => h('a', { class: 'item', href: '#/c/' + c.id }, h('span', {}, c.name), h('span', { class: 'chip ' + (c.launch ? '' : 'warn') }, c.launch ? 'launched' : 'draft'))) : h('p', { class: 'muted' }, 'Nothing yet.')),
+      h('h1', {}, t('list.new')),
+      h('div', { class: 'card' }, field(t('list.link'), url), h('p', { class: 'muted' }, t('list.or')), field(t('list.name'), name), field(t('list.desc'), desc),
+        h('div', { class: 'row' }, field(t('list.audience'), aud), field(t('list.tone'), tone)), go),
+      h('h1', {}, t('list.yours')),
+      h('div', { class: 'list' }, camps.length ? camps.map((c) => h('a', { class: 'item', href: '#/c/' + c.id }, h('span', {}, c.name), h('span', { class: 'chip ' + (c.launch ? '' : 'warn') }, c.launch ? t('list.launched') : t('list.draft')))) : h('p', { class: 'muted' }, t('list.empty'))),
     ];
   }
 
@@ -110,10 +163,10 @@
     let c = await api('GET', '/campaigns/' + id);
     const body = h('div');
     const tabsEl = h('div', { class: 'tabs', role: 'tablist' });
-    const tabs = [['copy', 'Copy'], ['images', 'Images'], ['video', 'Video'], ['page', 'Sales page'], ['launch', 'Launch'], ['stats', 'Analytics']];
+    const tabs = ['copy', 'images', 'video', 'page', 'launch', 'stats'];
     const draw = async () => {
-      tabsEl.replaceChildren(...tabs.map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(S.tab === k), onclick: () => { S.tab = k; draw(); } }, l)));
-      body.replaceChildren(h('p', { class: 'muted' }, 'Loading...'));
+      tabsEl.replaceChildren(...tabs.map((k) => h('button', { role: 'tab', 'aria-selected': String(S.tab === k), onclick: () => { S.tab = k; draw(); } }, t('tab.' + k))));
+      body.replaceChildren(h('p', { class: 'muted' }, t('loading')));
       try { body.replaceChildren(...[].concat(await tabBody(c, S.tab, async () => { c = await api('GET', '/campaigns/' + id); draw(); }))); } catch (e) { body.replaceChildren(h('p', { class: 'err' }, e.message)); }
     };
     await draw();
@@ -123,73 +176,75 @@
   async function tabBody(c, tab, refresh) {
     const box = h('div', { class: 'card' });
     if (tab === 'copy') {
-      box.append(h('h2', {}, 'Ad copy'));
+      box.append(h('h2', {}, t('copy.title')));
       c.copy.forEach((v) => box.append(h('div', { class: 'copy' }, h('strong', {}, v.headline), h('div', {}, v.text), h('span', { class: 'chip' }, v.cta))));
-      box.append(button((c.copy.length ? 'Regenerate' : 'Generate') + ` (${cost('copy')} credit)`, async () => { const r = await api('POST', `/campaigns/${c.id}/copy`); setCredits(r.credits); refresh(); }));
+      box.append(button(withCost(c.copy.length ? t('btn.regenerate') : t('btn.generate'), 'copy'), async () => { const r = await api('POST', `/campaigns/${c.id}/copy`); setCredits(r.credits); refresh(); }));
     }
     if (tab === 'images') {
-      box.append(h('h2', {}, 'Image ads: feed, story, post'));
-      if (!c.copy.length) box.append(h('p', { class: 'muted' }, 'Generate ad copy first.'));
+      box.append(h('h2', {}, t('images.title')));
+      if (!c.copy.length) box.append(h('p', { class: 'muted' }, t('images.needCopy')));
       else {
         const sel = h('select', {}, ...c.copy.map((v, i) => h('option', { value: i }, v.headline)));
-        box.append(field('Headline to use', sel));
-        if (c.images.length) box.append(h('div', { class: 'grid' }, c.images.map((i) => h('figure', { style: 'margin:0' }, h('img', { src: i.url, alt: `${i.size} ad image`, loading: 'lazy' }), h('figcaption', { class: 'muted' }, `${i.size} ${i.w}x${i.h} `, i.url.startsWith('data:') || i.url.startsWith('https://') ? h('a', { href: i.url, download: `${c.name.replace(/\W+/g, '-')}-${i.size}.${i.url.startsWith('data:image/svg') ? 'svg' : 'png'}`, target: '_blank', rel: 'noopener' }, 'Download') : null)))));
-        box.append(button(`Generate images (${cost('images')} credits)`, async () => { const r = await api('POST', `/campaigns/${c.id}/images`, { copyIndex: +sel.value }); setCredits(r.credits); refresh(); }));
+        box.append(field(t('images.headline'), sel));
+        if (c.images.length) box.append(h('div', { class: 'grid' }, c.images.map((i) => h('figure', { style: 'margin:0' }, h('img', { src: i.url, alt: t('images.alt', { size: t('size.' + i.size) }), loading: 'lazy' }), h('figcaption', { class: 'muted' }, `${t('size.' + i.size)} ${i.w}x${i.h} `, i.url.startsWith('data:') || i.url.startsWith('https://') ? h('a', { href: i.url, download: `${c.name.replace(/\W+/g, '-')}-${i.size}.${i.url.startsWith('data:image/svg') ? 'svg' : 'png'}`, target: '_blank', rel: 'noopener' }, t('download')) : null)))));
+        box.append(button(withCost(t('images.generate'), 'images'), async () => { const r = await api('POST', `/campaigns/${c.id}/images`, { copyIndex: +sel.value }); setCredits(r.credits); refresh(); }));
       }
     }
     if (tab === 'video') {
-      box.append(h('h2', {}, 'AI video ad with avatar'));
+      box.append(h('h2', {}, t('video.title')));
       const status = h('p', { class: 'muted' });
       if (c.video) {
         box.append(h('p', {}, c.video.script), status);
         const j = await api('GET', '/jobs/' + c.video.jobId);
-        status.textContent = 'Status: ' + j.status + (j.resultUrl ? ' (' + j.resultUrl + ')' : '');
+        status.textContent = t('video.status', { status: t('job.' + j.status) }) + (j.resultUrl ? ' (' + j.resultUrl + ')' : '');
         if (j.status === 'queued' || j.status === 'running') setTimeout(() => { if (document.body.contains(status)) refresh(); }, 1500);
         if (j.status === 'done' && j.resultUrl && j.resultUrl.startsWith('https://')) box.append(h('video', { src: j.resultUrl, controls: true, style: 'width:100%;max-width:360px' }));
       }
-      box.append(button(`${c.video ? 'Make another' : 'Create video'} (${cost('video')} credits)`, async () => { const r = await api('POST', `/campaigns/${c.id}/video`); setCredits(r.credits); refresh(); }));
+      box.append(button(withCost(c.video ? t('video.another') : t('video.create'), 'video'), async () => { const r = await api('POST', `/campaigns/${c.id}/video`); setCredits(r.credits); refresh(); }));
     }
     if (tab === 'page') {
-      box.append(h('h2', {}, 'Sales page'));
+      box.append(h('h2', {}, t('tab.page')));
       if (c.page) {
         const ct = c.page.content;
         const hero = h('input', { value: ct.hero }), sub = h('input', { value: ct.sub }), cta = h('input', { value: ct.cta });
-        const order = h('input', { type: 'url', value: c.page.orderUrl, placeholder: 'https://where-customers-buy' });
+        const order = h('input', { type: 'url', value: c.page.orderUrl, placeholder: 'https://' });
         const color = h('input', { type: 'color', value: c.page.color });
-        box.append(h('iframe', { src: '/p/' + c.id, title: 'Sales page preview', sandbox: '' }), field('Headline', hero), field('Subtitle', sub), field('Button text', cta), field('Order link', order), field('Color', color),
-          button('Save changes', async () => { await api('PATCH', `/campaigns/${c.id}/page`, { hero: hero.value, sub: sub.value, cta: cta.value, orderUrl: order.value, color: color.value }); toast('Saved'); refresh(); }),
-          h('p', {}, h('a', { href: '/p/' + c.id, target: '_blank', rel: 'noopener' }, 'Open public page')));
+        box.append(h('iframe', { src: '/p/' + c.id, title: t('page.preview'), sandbox: '' }), field(t('page.headline'), hero), field(t('page.sub'), sub), field(t('page.button'), cta), field(t('page.order'), order), field(t('page.color'), color),
+          button(t('page.save'), async () => { await api('PATCH', `/campaigns/${c.id}/page`, { hero: hero.value, sub: sub.value, cta: cta.value, orderUrl: order.value, color: color.value }); toast(t('saved')); refresh(); }),
+          h('p', {}, h('a', { href: '/p/' + c.id, target: '_blank', rel: 'noopener' }, t('page.open'))));
       }
-      box.append(button(`${c.page ? 'Regenerate' : 'Generate'} page (${cost('salesPage')} credits)`, async () => { const r = await api('POST', `/campaigns/${c.id}/page`); setCredits(r.credits); refresh(); }, c.page ? 'ghost' : ''));
+      box.append(button(withCost(c.page ? t('page.regenerate') : t('page.generate'), 'salesPage'), async () => { const r = await api('POST', `/campaigns/${c.id}/page`); setCredits(r.credits); refresh(); }, c.page ? 'ghost' : ''));
     }
     if (tab === 'launch') {
-      box.append(h('h2', {}, 'Launch on Facebook and Instagram'));
+      box.append(h('h2', {}, t('launch.title')));
       if (c.launch) {
-        box.append(h('p', {}, `Launched: ${c.launch.dailyBudget} ${c.launch.currency}/day for ${c.launch.days} days in ${c.launch.countries.join(', ')}.`), h('span', { class: 'chip warn' }, c.launch.mock ? 'test mode: nothing was published' : 'created paused in Ads Manager, review then activate'));
+        const l = c.launch;
+        box.append(h('p', {}, t('launch.done', { budget: l.dailyBudget, currency: l.currency, days: t('days.n', { n: l.days }), countries: l.countries.join(', ') })),
+          h('span', { class: 'chip warn' }, l.mock ? t('launch.mockChip') : t('launch.realChip')));
       } else if (!c.copy.length || !c.images.length) {
-        box.append(h('p', { class: 'muted' }, 'Generate copy and images first.'));
+        box.append(h('p', { class: 'muted' }, t('launch.needAssets')));
       } else {
         const marks = c.copy.map((v, i) => h('input', { type: 'checkbox', checked: i === 0, value: i }));
         const daily = h('input', { type: 'number', min: 1, max: 500, value: 5, step: 1 }), days = h('input', { type: 'number', min: 1, max: 30, value: 7 });
         const countries = h('input', { value: S.cfg.markets[S.user.market].metaCountry, maxlength: 60 });
-        box.append(h('p', { class: 'muted' }, 'Pick 2 or 3 texts. Each becomes its own ad, so the optimizer can compare them and pause the weakest.'),
+        box.append(h('p', { class: 'muted' }, t('launch.pickHint')),
           ...c.copy.map((v, i) => h('div', { class: 'copy' }, h('label', {}, marks[i], h('span', {}, h('strong', {}, v.headline), h('br'), v.text)))),
-          h('div', { class: 'row' }, field('Daily budget (' + (S.user.currency || S.cfg.markets[S.user.market].currency) + ')', daily), field('Days', days)), field('Countries (comma separated codes)', countries),
-          button('Launch campaign', async () => {
+          h('div', { class: 'row' }, field(t('launch.daily', { currency: userCurrency() }), daily), field(t('launch.days'), days)), field(t('launch.countries'), countries),
+          button(t('launch.go'), async () => {
             const r = await api('POST', `/campaigns/${c.id}/launch`, { dailyBudget: +daily.value, days: +days.value, copyIndexes: marks.filter((m) => m.checked).map((m) => +m.value), countries: countries.value.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean) });
-            toast(r.launch.mock ? 'Launched in test mode' : 'Created in Meta (paused)'); refresh();
+            toast(r.launch.mock ? t('launch.mockToast') : t('launch.realToast')); refresh();
           }, 'green'));
       }
     }
     if (tab === 'stats') {
-      box.append(h('h2', {}, 'Performance'));
-      if (!c.launch) box.append(h('p', { class: 'muted' }, 'Launch the campaign to see results.'));
+      box.append(h('h2', {}, t('stats.title')));
+      if (!c.launch) box.append(h('p', { class: 'muted' }, t('stats.notLaunched')));
       else {
         const a = await api('GET', `/campaigns/${c.id}/analytics`);
-        const stat = (l, v) => h('div', {}, h('div', { class: 'stat' }, String(v)), h('div', { class: 'muted' }, l));
-        box.append(h('div', { class: 'row' }, stat('Impressions', a.impressions), stat('Clicks', a.clicks), stat('CTR %', a.ctr), stat('Spend ' + c.launch.currency, a.spend), stat('Orders', a.orders)));
-        if (a.mock) box.append(h('p', { class: 'muted' }, 'Sample numbers (test mode, time runs faster so you can try the optimizer).'));
-        box.append(button('Refresh', async () => refresh(), 'ghost'));
+        const stat = (label, v) => h('div', {}, h('div', { class: 'stat' }, num(v)), h('div', { class: 'muted' }, label));
+        box.append(h('div', { class: 'row' }, stat(t('stats.impressions'), a.impressions), stat(t('stats.clicks'), a.clicks), stat(t('stats.ctr'), a.ctr), stat(t('stats.spend', { currency: c.launch.currency }), a.spend), stat(t('stats.orders'), a.orders)));
+        if (a.mock) box.append(h('p', { class: 'muted' }, t('stats.mock')));
+        box.append(button(t('refresh'), async () => refresh(), 'ghost'));
         return [box, await optimizerCard(c, refresh)];
       }
     }
@@ -197,35 +252,36 @@
   }
 
   async function optimizerCard(c, refresh) {
-    const box = h('div', { class: 'card' }, h('h2', {}, 'Ads and auto-optimizer'));
+    const box = h('div', { class: 'card' }, h('h2', {}, t('opt.title')));
     const o = await api('GET', `/campaigns/${c.id}/ads`);
     if (o.ads.length) {
-      const statusChip = (a) => h('span', { class: 'chip ' + (a.status === 'ACTIVE' ? '' : 'warn') }, a.status === 'ACTIVE' ? 'running' : 'paused');
+      const statusChip = (a) => h('span', { class: 'chip ' + (a.status === 'ACTIVE' ? '' : 'warn') }, a.status === 'ACTIVE' ? t('opt.running') : t('opt.paused'));
       box.append(h('div', { class: 'scroll' }, h('table', {},
-        h('tr', {}, ...['Ad', 'Status', 'CTR %', 'Impressions', 'Clicks', 'Spend'].map((t) => h('th', {}, t))),
-        ...o.ads.map((a) => h('tr', {}, h('td', {}, a.headline), h('td', {}, statusChip(a)), h('td', {}, String(a.ctr)), h('td', {}, String(a.impressions)), h('td', {}, String(a.clicks)), h('td', {}, String(a.spend)))))));
+        h('tr', {}, ...['opt.ad', 'opt.status', 'stats.ctr', 'stats.impressions', 'stats.clicks', 'stats.spendCol'].map((k) => h('th', {}, t(k)))),
+        ...o.ads.map((a) => h('tr', {}, h('td', {}, a.headline), h('td', {}, statusChip(a)), h('td', {}, num(a.ctr)), h('td', {}, num(a.impressions)), h('td', {}, num(a.clicks)), h('td', {}, num(a.spend)))))));
     }
     const rec = o.recommendation;
-    box.append(h('p', {}, h('strong', {}, rec.action === 'pause' ? 'Suggestion: ' : 'Status: '), rec.reason));
+    const reason = rec.code && has('opt.' + rec.code) ? t('opt.' + rec.code, rec.vars || {}) : rec.reason;
+    box.append(h('p', {}, h('strong', {}, rec.action === 'pause' ? t('opt.suggestion') : t('opt.statusLabel')), reason));
     if (rec.action === 'pause') {
-      box.append(button('Pause the weakest ad', async () => {
+      box.append(button(t('opt.pauseBtn'), async () => {
         const r = await api('POST', `/campaigns/${c.id}/optimize`);
-        toast(r.applied ? 'Ad paused' : 'Nothing to change'); refresh();
+        toast(r.applied ? t('opt.pausedToast') : t('opt.nothing')); refresh();
       }));
     }
     if (o.ads.length) {
       const auto = h('input', { type: 'checkbox', checked: o.autoOptimize });
       auto.addEventListener('change', async () => {
         auto.disabled = true;
-        try { await api('PATCH', `/campaigns/${c.id}/optimizer`, { auto: auto.checked }); toast(auto.checked ? 'Auto-optimize on' : 'Auto-optimize off'); }
+        try { await api('PATCH', `/campaigns/${c.id}/optimizer`, { auto: auto.checked }); toast(auto.checked ? t('opt.autoOn') : t('opt.autoOff')); }
         catch (e) { auto.checked = !auto.checked; toast(e.message); } finally { auto.disabled = false; }
       });
-      const hours = o.everyMinutes >= 60 ? Math.round(o.everyMinutes / 60) + ' hours' : o.everyMinutes + ' minutes';
+      const every = o.everyMinutes >= 60 ? t('every.h', { n: Math.round(o.everyMinutes / 60) }) : t('every.min', { n: o.everyMinutes });
       box.append(h('div', { class: 'copy', style: 'margin-top:12px' }, h('label', {}, auto,
-        h('span', {}, h('strong', {}, 'Auto-optimize'), h('br'), `Every ${hours}, pause the weakest ad when it clearly lags behind. It only pauses ads, never turns anything on and never raises spend, and always keeps at least one ad running.`))));
+        h('span', {}, h('strong', {}, t('opt.auto')), h('br'), t('opt.autoHelp', { every })))));
     }
     if (o.log.length) {
-      box.append(h('h2', { style: 'margin-top:16px' }, 'Changes made'), h('ul', {}, ...o.log.map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: paused "${l.headline}" (${l.by === 'auto' ? 'automatically' : 'by you'})`))));
+      box.append(h('h2', { style: 'margin-top:16px' }, t('opt.log')), h('ul', {}, ...o.log.map((l) => h('li', {}, t(l.by === 'auto' ? 'opt.logAuto' : 'opt.logYou', { when: new Date(l.at).toLocaleString(lang), headline: l.headline })))));
     }
     return box;
   }
@@ -233,40 +289,51 @@
   async function billingView() {
     const led = await api('GET', '/ledger');
     return [
-      h('h1', {}, 'Credits'),
-      h('div', { class: 'card' }, h('p', {}, h('span', { class: 'stat' }, S.user.credits), ' credits left'),
-        h('div', { class: 'row' }, S.cfg.packs.map((p) => h('div', {}, h('strong', {}, p.credits + ' credits'), h('div', { class: 'muted' }, priceFor(p)),
-          button('Buy', async () => {
+      h('h1', {}, t('nav.credits')),
+      h('div', { class: 'card' }, h('p', {}, h('span', { class: 'stat' }, num(S.user.credits)), ' ', t('billing.left', { n: S.user.credits })),
+        h('div', { class: 'row' }, S.cfg.packs.map((p) => h('div', {}, h('strong', {}, credits(p.credits)), h('div', { class: 'muted' }, priceFor(p)),
+          button(t('billing.buy'), async () => {
             const r = await api('POST', '/billing/checkout', { packId: p.id });
-            if (r.url) location.href = r.url; else { setCredits(r.credits); toast('Credits added (test mode)'); route(); }
+            if (r.url) location.href = r.url; else { setCredits(r.credits); toast(t('billing.mockToast')); route(); }
           }))))),
-      h('div', { class: 'card' }, h('h2', {}, 'History'), h('table', {}, ...led.map((l) => h('tr', {}, h('td', {}, new Date(l.at).toLocaleDateString()), h('td', {}, l.reason), h('td', {}, (l.delta > 0 ? '+' : '') + l.delta))))),
+      h('div', { class: 'card' }, h('h2', {}, t('billing.history')), h('table', {}, ...led.map((l) => h('tr', {}, h('td', {}, new Date(l.at).toLocaleDateString(lang)), h('td', {}, ledgerLabel(l.reason)), h('td', {}, (l.delta > 0 ? '+' : '') + l.delta))))),
     ];
   }
 
   function settingsView() {
     const u = S.user;
+    const ui = langSelect(lang);
     const biz = h('input', { value: u.business || '', maxlength: 80 });
-    const mk = h('select', {}, ...Object.entries(S.cfg.markets).map(([k, m]) => h('option', { value: k, selected: k === u.market }, `${m.name} (${m.language})`)));
-    const lang = h('input', { value: u.language || '', placeholder: 'Leave empty to use the market language', maxlength: 40 });
-    const cur = h('input', { value: u.currency || '', placeholder: 'e.g. EUR', maxlength: 3 });
+    const mk = h('select', {}, ...Object.entries(S.cfg.markets).map(([k, m]) => h('option', { value: k, selected: k === u.market }, `${marketName(k)} (${languageName(m.langCode)})`)));
+    const adLang = h('input', { value: u.language || '', placeholder: t('settings.adLangPh'), maxlength: 40 });
+    const cur = h('input', { value: u.currency || '', placeholder: t('settings.currencyPh'), maxlength: 3 });
     const brand = h('input', { type: 'color', value: u.brandColor || '#6c7bff' });
-    return [h('h1', {}, 'Settings'), h('div', { class: 'card' },
-      field('Business name', biz), field('Brand color (used in images and sales pages)', brand), field('Market', mk), field('Ad language override', lang), field('Currency override', cur),
-      button('Save', async () => { S.user = await api('PATCH', '/me', { business: biz.value, market: mk.value, language: lang.value, currency: cur.value.toUpperCase(), brandColor: brand.value }); toast('Saved'); }),
-      button('Sign out', async () => signOut(), 'ghost'))];
+    return [h('h1', {}, t('nav.settings')), h('div', { class: 'card' },
+      field(t('settings.uiLang'), ui), field(t('settings.business'), biz), field(t('settings.brand'), brand), field(t('settings.market'), mk), field(t('settings.adLang'), adLang), field(t('settings.currency'), cur),
+      button(t('settings.save'), async () => {
+        S.user = await api('PATCH', '/me', { uiLang: ui.value, business: biz.value, market: mk.value, language: adLang.value, currency: cur.value.toUpperCase(), brandColor: brand.value });
+        const changed = S.user.uiLang !== lang;
+        setLang(S.user.uiLang);
+        toast(t('saved'));
+        if (changed) route();
+      }),
+      button(t('settings.signout'), async () => signOut(), 'ghost'))];
   }
 
   // ---------- router ----------
   async function route() {
     const hash = location.hash || '#/';
-    document.getElementById('nav').hidden = !S.token;
     if (!S.cfg) S.cfg = await fetch('/api/config').then((r) => r.json());
+    if (S.token && !S.user) {
+      try { S.user = await api('GET', '/me'); } catch (e) { return; }
+      if (S.user.uiLang) setLang(S.user.uiLang);
+    }
+    document.getElementById('nav').hidden = !S.token;
+    document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = t(el.dataset.t); });
     const b = document.getElementById('banner');
-    const modes = Object.entries({ AI: S.cfg.mock.ai, 'Meta ads': S.cfg.mock.meta, Payments: S.cfg.mock.billing }).filter(([, v]) => v).map(([k]) => k);
-    b.hidden = !modes.length; b.textContent = modes.length ? 'Test mode, no real calls: ' + modes.join(', ') : '';
+    const modes = Object.entries({ 'banner.ai': S.cfg.mock.ai, 'banner.meta': S.cfg.mock.meta, 'banner.billing': S.cfg.mock.billing }).filter(([, v]) => v).map(([k]) => t(k));
+    b.hidden = !modes.length; b.textContent = modes.length ? t('banner.test', { parts: modes.join(', ') }) : '';
     if (!S.token) { $app.replaceChildren(...authView()); return; }
-    if (!S.user) { try { S.user = await api('GET', '/me'); } catch (e) { return; } }
     document.getElementById('credits').textContent = S.user.credits;
     let view;
     try {

@@ -1,5 +1,6 @@
 {
   "defaults": { "market": "EE" },
+  "uiLanguages": ["en", "et", "ru", "fi"],
   "creditCosts": { "copy": 1, "images": 3, "video": 20, "salesPage": 5 },
   "billingCurrency": "EUR",
   "packs": [

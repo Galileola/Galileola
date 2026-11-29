@@ -50,6 +50,7 @@ copy 1, image set 3, video 20, sales page 5, launch 0.
 - [ ] Credits debit, refuse at zero balance, refund on failure
 - [ ] Buying a pack adds credits (mock checkout)
 - [ ] Installable PWA (manifest + service worker)
+- [ ] App UI in English, Estonian, Russian, Finnish; chosen per user, saved on the account, separate from the ad language; server errors and optimizer messages translated
 - [ ] Works at 375px width
 
 ## 8. Out of scope (first version)

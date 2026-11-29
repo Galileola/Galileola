@@ -11,7 +11,7 @@ const EFFORT = process.env.ANTHROPIC_EFFORT || ''; // low | medium | high | xhig
 // Models that accept server-side refusal fallbacks (`fallbacks: "default"`).
 const FALLBACK_MODELS = ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-opus-5', 'claude-fable-5-2', 'claude-fable-5-1', 'claude-mythos-5-2', 'claude-mythos-5-1'];
 
-const userError = (msg) => Object.assign(new Error(msg), { status: 400 });
+const userError = (code, msg, vars) => Object.assign(new Error(msg), { status: 400, code, vars });
 
 // ---------- safe product page fetch (SSRF guarded) ----------
 // Private, loopback, link-local, carrier-grade NAT, documentation, multicast and reserved ranges.
@@ -30,7 +30,7 @@ function isPrivate(ip) {
 function safeLookup(hostname, opts, cb) {
   dns.lookup(hostname, { all: true }, (err, addrs) => {
     if (err) return cb(err);
-    if (!addrs.length || addrs.some((a) => isPrivate(a.address))) return cb(userError('URL not allowed'));
+    if (!addrs.length || addrs.some((a) => isPrivate(a.address))) return cb(userError('url_blocked', 'URL not allowed'));
     if (opts && opts.all) return cb(null, addrs);
     cb(null, addrs[0].address, addrs[0].family);
   });
@@ -38,19 +38,19 @@ function safeLookup(hostname, opts, cb) {
 
 const MAX_PAGE = 400000;
 function getPage(u, hops = 0) {
-  if (!['http:', 'https:'].includes(u.protocol)) return Promise.reject(userError('Only http/https URLs'));
+  if (!['http:', 'https:'].includes(u.protocol)) return Promise.reject(userError('url_scheme', 'Only http/https URLs'));
   const host = u.hostname.replace(/^\[|\]$/g, '');
-  if (net.isIP(host) && isPrivate(host)) return Promise.reject(userError('URL not allowed')); // literal IPs skip lookup
+  if (net.isIP(host) && isPrivate(host)) return Promise.reject(userError('url_blocked', 'URL not allowed')); // literal IPs skip lookup
   return new Promise((resolve, reject) => {
     const req = (u.protocol === 'https:' ? https : http).get(u, { lookup: safeLookup, timeout: 8000, headers: { 'user-agent': 'AdForgeBot/0.2', accept: 'text/html' } }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
-        if (hops >= 3) return reject(userError('Too many redirects, paste the final URL'));
+        if (hops >= 3) return reject(userError('url_redirects', 'Too many redirects, paste the final URL'));
         let next;
-        try { next = new URL(res.headers.location, u); } catch { return reject(userError('Invalid URL')); }
+        try { next = new URL(res.headers.location, u); } catch { return reject(userError('url_invalid', 'Invalid URL')); }
         return getPage(next, hops + 1).then(resolve, reject);
       }
-      if (res.statusCode >= 400) { res.resume(); return reject(userError('That link returned an error (' + res.statusCode + ')')); }
+      if (res.statusCode >= 400) { res.resume(); return reject(userError('url_http_error', 'That link returned an error (' + res.statusCode + ')', { status: String(res.statusCode) })); }
       let size = 0;
       const chunks = [];
       res.on('data', (c) => {
@@ -61,14 +61,14 @@ function getPage(u, hops = 0) {
       res.on('close', () => resolve(Buffer.concat(chunks).toString('utf8').slice(0, MAX_PAGE)));
       res.on('error', () => resolve(Buffer.concat(chunks).toString('utf8')));
     });
-    req.on('timeout', () => req.destroy(userError('That link took too long to answer')));
-    req.on('error', (e) => reject(e.status ? e : userError('Could not open that link')));
+    req.on('timeout', () => req.destroy(userError('url_timeout', 'That link took too long to answer')));
+    req.on('error', (e) => reject(e.status ? e : userError('url_unreachable', 'Could not open that link')));
   });
 }
 
 async function fetchProductInfo(url) {
   let u;
-  try { u = new URL(url); } catch { throw userError('Invalid URL'); }
+  try { u = new URL(url); } catch { throw userError('url_invalid', 'Invalid URL'); }
   const html = await getPage(u);
   const pick = (re) => (html.match(re) || [])[1];
   const title = pick(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)/i) || pick(/<title>([^<]+)/i) || '';
@@ -90,7 +90,7 @@ async function llmJson(system, user, schema) {
     // If a safety classifier declines, Anthropic re-runs the request on its recommended fallback model.
     ...(withFallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}),
   }, { timeout: 120000 });
-  if (res.stop_reason === 'refusal') throw userError('The AI declined to write this ad. Try rewording the product description.');
+  if (res.stop_reason === 'refusal') throw userError('ai_declined', 'The AI declined to write this ad. Try rewording the product description.');
   if (res.stop_reason === 'max_tokens') throw new Error('AI reply was cut off');
   const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
   return JSON.parse(text);

@@ -37,12 +37,13 @@ app.post('/api/billing/webhook', express.raw({ type: '*/*' }), (req, res) => {
 app.use(express.json({ limit: '200kb' }));
 
 // ---------- helpers ----------
+// Errors carry a stable `code` (+ `vars`) that the app translates; `error` stays as English text for logs/API users.
 const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
-  const status = e.status || (e.message === 'Invalid URL' || /not allowed|Only http|Redirects/.test(e.message) ? 400 : 500);
+  const status = e.status || 500;
   if (status === 500) console.error(e);
-  res.status(status).json({ error: status === 500 ? 'Something went wrong' : e.message });
+  res.status(status).json(status === 500 ? { error: 'Something went wrong', code: 'server_error' } : { error: e.message, code: e.code, vars: e.vars });
 });
-const bad = (msg, status = 400) => { const e = new Error(msg); e.status = status; return e; };
+const bad = (code, msg, status = 400, vars) => Object.assign(new Error(msg), { code, status, vars });
 
 function hash(pw, salt = crypto.randomBytes(16).toString('hex')) {
   return salt + ':' + crypto.scryptSync(pw, salt, 64).toString('hex');
@@ -58,13 +59,14 @@ function newSession(user) {
   save();
   return token;
 }
-const pub = (u) => ({ id: u.id, email: u.email, business: u.business, market: u.market, language: u.language, currency: u.currency, credits: u.credits, plan: u.plan, brandColor: u.brandColor || '#6c7bff' });
+const pub = (u) => ({ id: u.id, email: u.email, business: u.business, market: u.market, language: u.language, currency: u.currency, credits: u.credits, plan: u.plan, brandColor: u.brandColor || '#6c7bff', uiLang: u.uiLang || null });
+const uiLangOf = (v) => (cfg.uiLanguages.includes(v) ? v : null);
 
 function auth(req, res, next) {
   const t = (req.get('authorization') || '').replace(/^Bearer /, '');
   const s = state.sessions.find((x) => x.token === t && Date.now() - x.at < 30 * 86400000);
   const user = s && state.users.find((u) => u.id === s.userId);
-  if (!user) return res.status(401).json({ error: 'Not signed in' });
+  if (!user) return res.status(401).json({ error: 'Not signed in', code: 'not_signed_in' });
   req.user = user;
   next();
 }
@@ -74,7 +76,7 @@ function marketOf(user) {
 }
 function ownCampaign(req) {
   const c = state.campaigns.find((x) => x.id === req.params.id && x.userId === req.user.id);
-  if (!c) throw bad('Campaign not found', 404);
+  if (!c) throw bad('campaign_not_found', 'Campaign not found', 404);
   return c;
 }
 const clean = (s, n) => String(s || '').trim().slice(0, n);
@@ -103,10 +105,10 @@ app.get('/api/config', (req, res) => res.json({ ...cfg, mock: { ai: ai.MOCK, met
 app.post('/api/register', wrap(async (req, res) => {
   const email = clean(req.body.email, 120).toLowerCase();
   const pw = String(req.body.password || '');
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw bad('Valid email required');
-  if (pw.length < 8) throw bad('Password must be at least 8 characters');
-  if (state.users.some((u) => u.email === email)) throw bad('Email already registered', 409);
-  const user = { id: id('usr'), email, pass: hash(pw), business: '', market: cfg.defaults.market, language: null, currency: null, credits: SIGNUP_CREDITS, plan: null, createdAt: Date.now() };
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw bad('email_invalid', 'Valid email required');
+  if (pw.length < 8) throw bad('password_short', 'Password must be at least 8 characters', 400, { min: 8 });
+  if (state.users.some((u) => u.email === email)) throw bad('email_taken', 'Email already registered', 409);
+  const user = { id: id('usr'), email, pass: hash(pw), business: '', market: cfg.defaults.market, language: null, currency: null, credits: SIGNUP_CREDITS, plan: null, uiLang: uiLangOf(req.body.uiLang), createdAt: Date.now() };
   state.users.push(user);
   state.ledger.push({ id: id('led'), userId: user.id, delta: SIGNUP_CREDITS, reason: 'signup bonus', at: Date.now() });
   res.json({ token: newSession(user), user: pub(user) });
@@ -114,9 +116,9 @@ app.post('/api/register', wrap(async (req, res) => {
 
 app.post('/api/login', wrap(async (req, res) => {
   const email = clean(req.body.email, 120).toLowerCase();
-  if (throttled(req.ip + email)) throw bad('Too many attempts, try later', 429);
+  if (throttled(req.ip + email)) throw bad('too_many_attempts', 'Too many attempts, try later', 429);
   const user = state.users.find((u) => u.email === email);
-  if (!user || !checkPw(String(req.body.password || ''), user.pass)) throw bad('Wrong email or password', 401);
+  if (!user || !checkPw(String(req.body.password || ''), user.pass)) throw bad('wrong_login', 'Wrong email or password', 401);
   res.json({ token: newSession(user), user: pub(user) });
 }));
 
@@ -135,10 +137,11 @@ app.get('/api/me', (req, res) => res.json(pub(req.user)));
 app.patch('/api/me', wrap(async (req, res) => {
   const u = req.user, b = req.body;
   if (b.business !== undefined) u.business = clean(b.business, 80);
-  if (b.market !== undefined) { if (!cfg.markets[b.market]) throw bad('Unknown market'); u.market = b.market; }
+  if (b.market !== undefined) { if (!cfg.markets[b.market]) throw bad('unknown_market', 'Unknown market'); u.market = b.market; }
+  if (b.uiLang !== undefined) { if (!uiLangOf(b.uiLang)) throw bad('unknown_language', 'Unknown app language'); u.uiLang = b.uiLang; }
   if (b.language !== undefined) u.language = clean(b.language, 40) || null;
   if (b.currency !== undefined) u.currency = /^[A-Z]{3}$/.test(b.currency) ? b.currency : null;
-  if (b.brandColor !== undefined) { if (!/^#[0-9a-f]{6}$/i.test(b.brandColor)) throw bad('Brand color must look like #1a2b3c'); u.brandColor = b.brandColor; }
+  if (b.brandColor !== undefined) { if (!/^#[0-9a-f]{6}$/i.test(b.brandColor)) throw bad('brand_color_invalid', 'Brand color must look like #1a2b3c'); u.brandColor = b.brandColor; }
   save();
   res.json(pub(u));
 }));
@@ -157,7 +160,7 @@ app.post('/api/campaigns', wrap(async (req, res) => {
     name = name || info.title.slice(0, 80);
     description = description || info.description.slice(0, 1500);
   }
-  if (!name || !description) throw bad('Give a product link or a name and description');
+  if (!name || !description) throw bad('product_missing', 'Give a product link or a name and description');
   const c = {
     id: id('cmp'), userId: req.user.id, name, description, url: url || null, audience: clean(req.body.audience, 200), tone: clean(req.body.tone, 40) || 'friendly',
     copy: [], images: [], video: null, page: null, launch: null, createdAt: Date.now(),
@@ -195,7 +198,7 @@ app.post('/api/campaigns/:id/video', wrap(async (req, res) => {
 
 app.get('/api/jobs/:id', wrap(async (req, res) => {
   const j = state.jobs.find((x) => x.id === req.params.id && x.userId === req.user.id);
-  if (!j) throw bad('Job not found', 404);
+  if (!j) throw bad('job_not_found', 'Job not found', 404);
   res.json({ id: j.id, status: j.status, resultUrl: j.resultUrl, error: j.error });
 }));
 
@@ -211,7 +214,7 @@ app.post('/api/campaigns/:id/page', wrap(async (req, res) => {
 
 app.patch('/api/campaigns/:id/page', wrap(async (req, res) => {
   const c = ownCampaign(req);
-  if (!c.page) throw bad('Generate the page first');
+  if (!c.page) throw bad('page_missing', 'Generate the page first');
   const b = req.body, ct = c.page.content;
   for (const k of ['hero', 'sub', 'cta']) if (typeof b[k] === 'string') ct[k] = clean(b[k], 300);
   if (Array.isArray(b.benefits)) ct.benefits = b.benefits.slice(0, 8).map((x) => clean(x, 200));
@@ -225,18 +228,18 @@ app.patch('/api/campaigns/:id/page', wrap(async (req, res) => {
 // Launch
 app.post('/api/campaigns/:id/launch', wrap(async (req, res) => {
   const c = ownCampaign(req);
-  if (c.launch) throw bad('Already launched', 409);
+  if (c.launch) throw bad('already_launched', 'Already launched', 409);
   const m = marketOf(req.user);
   const daily = +req.body.dailyBudget, days = Math.floor(+req.body.days);
-  if (!(daily >= 1 && daily <= 500)) throw bad('Daily budget must be between 1 and 500 ' + m.currency);
-  if (!(days >= 1 && days <= 30)) throw bad('Days must be between 1 and 30');
+  if (!(daily >= 1 && daily <= 500)) throw bad('budget_range', 'Daily budget must be between 1 and 500 ' + m.currency, 400, { min: 1, max: 500, currency: m.currency });
+  if (!(days >= 1 && days <= 30)) throw bad('days_range', 'Days must be between 1 and 30', 400, { min: 1, max: 30 });
   const link = (c.page && BASE + '/p/' + c.id) || c.url;
-  if (!link) throw bad('Add a product link or generate a sales page first');
+  if (!link) throw bad('link_missing', 'Add a product link or generate a sales page first');
   const picks = (Array.isArray(req.body.copyIndexes) ? req.body.copyIndexes : [0]).filter((i) => c.copy[i]);
-  if (!picks.length) throw bad('Generate and select at least one ad copy');
-  if (!c.images.length) throw bad('Generate images first');
+  if (!picks.length) throw bad('copy_missing', 'Generate and select at least one ad copy');
+  if (!c.images.length) throw bad('images_missing', 'Generate images first');
   const countries = (Array.isArray(req.body.countries) && req.body.countries.length ? req.body.countries : [m.metaCountry]).filter((x) => /^[A-Z]{2}$/.test(x)).slice(0, 20);
-  if (!countries.length) throw bad('Pick at least one country');
+  if (!countries.length) throw bad('countries_missing', 'Pick at least one country');
   const feed = c.images.find((i) => i.size === 'feed') || c.images[0];
   const r = await meta.launch({
     name: c.name.slice(0, 60), dailyBudgetMinor: Math.round(daily * 100), days, countries, link,
@@ -255,7 +258,7 @@ app.get('/api/campaigns/:id/analytics', wrap(async (req, res) => {
 // ---------- auto-optimizer (only pauses ads; never activates or raises budget) ----------
 function launched(req) {
   const c = ownCampaign(req);
-  if (!c.launch) throw bad('Not launched yet');
+  if (!c.launch) throw bad('not_launched', 'Not launched yet');
   return c;
 }
 const endOf = (l) => l.launchedAt + l.days * 86400000;
@@ -284,7 +287,7 @@ app.post('/api/campaigns/:id/optimize', wrap(async (req, res) => {
 }));
 app.patch('/api/campaigns/:id/optimizer', wrap(async (req, res) => {
   const c = launched(req);
-  if (typeof req.body.auto !== 'boolean') throw bad('auto must be true or false');
+  if (typeof req.body.auto !== 'boolean') throw bad('auto_invalid', 'auto must be true or false');
   c.launch.autoOptimize = req.body.auto;
   save();
   res.json({ autoOptimize: c.launch.autoOptimize });
@@ -309,7 +312,7 @@ async function runAutoOptimizer(now = Date.now()) {
 // Billing
 app.post('/api/billing/checkout', wrap(async (req, res) => {
   const pack = cfg.packs.find((p) => p.id === req.body.packId);
-  if (!pack) throw bad('Unknown pack');
+  if (!pack) throw bad('unknown_pack', 'Unknown pack');
   const price = priceFor(pack, marketOf(req.user).currency);
   if (!STRIPE) {
     credit(req.user, pack.credits, 'mock purchase ' + pack.id);
@@ -324,12 +327,12 @@ app.post('/api/billing/checkout', wrap(async (req, res) => {
   });
   const r = await fetch('https://api.stripe.com/v1/checkout/sessions', { method: 'POST', headers: { authorization: 'Bearer ' + STRIPE, 'content-type': 'application/x-www-form-urlencoded' }, body: form, signal: AbortSignal.timeout(20000) });
   const j = await r.json();
-  if (!r.ok) throw bad('Payment provider error', 502);
+  if (!r.ok) throw bad('payment_error', 'Payment provider error', 502);
   res.json({ url: j.url });
 }));
 
 app.use(express.static(path.join(__dirname, 'public')));
-app.use((req, res) => res.status(404).json({ error: 'Not found' }));
+app.use((req, res) => res.status(404).json({ error: 'Not found', code: 'not_found' }));
 
 if (require.main === module) {
   const port = process.env.PORT || 3000;

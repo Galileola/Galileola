@@ -3,7 +3,7 @@
 Original AI ad platform with the same function set as Zeely AI (product link -> ad copy, image ads, video ad, sales page, Meta launch, analytics, credits). Owner: solopreneur targeting Baltic/Finnish clients first; market, language and currency must stay configurable per client (never hard-code a market).
 
 ## Commands
-- `npm install`, `npm start` (http://localhost:3000), `npm test` (optimizer unit test, Claude request test against a local fake API, backend smoke test; must stay green)
+- `npm install`, `npm start` (http://localhost:3000), `npm test` (dictionary completeness, optimizer unit test, Claude request test against a local fake API, backend smoke test; must stay green)
 - No keys needed: missing keys = mock mode (banner in the UI shows which parts)
 
 ## Layout
@@ -15,6 +15,7 @@ Original AI ad platform with the same function set as Zeely AI (product link -> 
 - `lib/db.js`: JSON file store (replace with Postgres before real users)
 - `config/markets.json`: markets, credit costs, packs (prices per currency), plans, optimizer rules
 - `public/`: PWA (vanilla JS, `h()` DOM helper, textContent only, no innerHTML)
+- `public/i18n.js`: UI dictionary (en, et, ru, fi), used through `t(key, vars)` in `app.js`; plural values are objects keyed by `Intl.PluralRules` categories
 - `SPEC.md`: spec and acceptance checklist; `README.md`: setup
 
 ## Rules
@@ -25,10 +26,12 @@ Original AI ad platform with the same function set as Zeely AI (product link -> 
 - The optimizer may only pause ads. It never activates anything, never raises a budget, and keeps at least one ad running.
 - Do not add `::ffff:0:0/96` to the SSRF BlockList: Node matches every IPv4 address against it (test in `test/ai-stub.js`).
 - Keep all provider calls behind env-configured adapters; add a mock branch for each.
+- Every text the app shows goes through `t()`, with the key added in ALL languages in `public/i18n.js` (`test/i18n.js` fails otherwise). Server errors are `bad(code, englishMsg, status, vars)` with a matching `err.<code>` key; optimizer results carry `code` + `vars` with an `opt.<code>` key. Fixed values sent to the AI (tone) stay English; only their labels are translated. The ad language field is free text and goes to the AI as typed.
+- App language (`uiLang`, Settings) is separate from the ad language (market). Never derive one from the other.
 
 ## Roadmap (in order)
 1. ~~Auto-optimizer~~ done: per-ad insights, pause the weakest ad (its budget share goes to the rest of the ad set)
-2. Multi-language UI (Estonian, Russian, Finnish) via a small i18n dictionary
+2. ~~Multi-language UI~~ done: English, Estonian, Russian, Finnish (`public/i18n.js`)
 3. Shopify/WooCommerce product import
 4. Google Ads and TikTok launch
 5. Move to Postgres, real Stripe subscriptions (plans exist in config but only credit packs are wired)
