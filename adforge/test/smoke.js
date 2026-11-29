@@ -1,6 +1,9 @@
 process.env.DB_FILE = require('path').join(require('os').tmpdir(), 'adforge-test-' + Date.now() + '.json');
+// Always test in mock mode, whatever keys the shell has.
+for (const k of ['ANTHROPIC_API_KEY', 'IMAGE_API_URL', 'VIDEO_API_URL', 'META_ACCESS_TOKEN', 'STRIPE_SECRET_KEY', 'META_MOCK_SPEED']) delete process.env[k];
 const assert = require('assert');
 const app = require('../server');
+const { state } = require('../lib/db');
 
 const srv = app.listen(0, async () => {
   const base = 'http://localhost:' + srv.address().port;
@@ -33,7 +36,10 @@ const srv = app.listen(0, async () => {
     assert.strictEqual(bc.brandColor, '#12ab34');
 
     const c = await call('POST', '/api/campaigns', { name: 'Wool socks', description: 'Warm wool socks for winter' });
-    await call('POST', '/api/campaigns', { url: 'http://127.0.0.1:1/x' }, 400); // SSRF guard
+    // SSRF guard: literal private IPs, IPv6 loopback, carrier-grade NAT, and a hostname that resolves to loopback
+    for (const url of ['http://127.0.0.1:1/x', 'http://[::1]/x', 'http://100.64.0.1/x', 'http://localhost:1/x', 'file:///etc/passwd']) {
+      await call('POST', '/api/campaigns', { url }, 400);
+    }
     await call('POST', '/api/campaigns/' + c.id + '/launch', { dailyBudget: 5, days: 3 }, 400); // nothing generated yet
 
     let r = await call('POST', `/api/campaigns/${c.id}/copy`);
@@ -57,11 +63,40 @@ const srv = app.listen(0, async () => {
     assert(html.includes('Edited &lt;b&gt;hero') && !html.includes('<b>hero'), 'page output escaped');
 
     await call('POST', `/api/campaigns/${c.id}/launch`, { dailyBudget: 0, days: 3 }, 400);
-    const l = await call('POST', `/api/campaigns/${c.id}/launch`, { dailyBudget: 5, days: 3, copyIndexes: [0, 1] });
+    const l = await call('POST', `/api/campaigns/${c.id}/launch`, { dailyBudget: 5, days: 3, copyIndexes: [0, 1, 2] });
     assert(l.launch.mock);
+    assert.strictEqual(l.launch.status, 'PAUSED', 'campaign created paused, like the real one');
+    assert.deepStrictEqual(l.launch.ads.map((a) => a.copyIndex), [0, 1, 2], 'one ad per picked copy');
     await call('POST', `/api/campaigns/${c.id}/launch`, { dailyBudget: 5, days: 3 }, 409);
     const an = await call('GET', `/api/campaigns/${c.id}/analytics`);
     assert(an.impressions > 0 && an.ctr > 0);
+
+    // auto-optimizer: waits for data, then pauses the clear loser, then stops when the rest are close
+    let o = await call('GET', `/api/campaigns/${c.id}/ads`);
+    assert.strictEqual(o.ads.length, 3);
+    assert.strictEqual(o.recommendation.action, 'none');
+    assert(/Collecting data/.test(o.recommendation.reason), o.recommendation.reason);
+    let r2 = await call('POST', `/api/campaigns/${c.id}/optimize`);
+    assert.strictEqual(r2.applied, false, 'nothing paused before there is data');
+    state.campaigns.find((x) => x.id === c.id).launch.launchedAt -= 2 * 3600000; // simulate time passing
+    o = await call('GET', `/api/campaigns/${c.id}/ads`);
+    assert.strictEqual(o.recommendation.action, 'pause', o.recommendation.reason);
+    const weakest = o.recommendation.adId;
+    assert.strictEqual(weakest, l.launch.ads[2].id, 'weakest test ad is paused');
+    r2 = await call('POST', `/api/campaigns/${c.id}/optimize`);
+    assert.strictEqual(r2.applied, true);
+    assert.strictEqual(r2.ads.find((a) => a.id === weakest).status, 'PAUSED');
+    assert.strictEqual(r2.log.length, 1);
+    assert.strictEqual(r2.log[0].by, 'you');
+    assert.strictEqual(r2.recommendation.action, 'none', 'remaining ads are close, nothing more to pause');
+    const frozen = r2.ads.find((a) => a.id === weakest).impressions;
+    state.campaigns.find((x) => x.id === c.id).launch.launchedAt -= 3600000;
+    o = await call('GET', `/api/campaigns/${c.id}/ads`);
+    assert.strictEqual(o.ads.find((a) => a.id === weakest).impressions, frozen, 'paused ad stops getting impressions');
+    await call('PATCH', `/api/campaigns/${c.id}/optimizer`, { auto: 'yes' }, 400);
+    assert.strictEqual((await call('PATCH', `/api/campaigns/${c.id}/optimizer`, { auto: true })).autoOptimize, true);
+    const runs = await app.runAutoOptimizer();
+    assert.deepStrictEqual(runs.map((x) => [x.id, x.action]), [[c.id, 'none']], 'scheduled run checks campaigns with auto on');
 
     // credits: 30 - 1 - 3 - 20 - 5 = 1, next video must be refused
     const c2 = await call('POST', '/api/campaigns', { name: 'X', description: 'Y' });
@@ -73,6 +108,8 @@ const srv = app.listen(0, async () => {
     const other = await call('POST', '/api/register', { email: 'c@d.co', password: 'longenough1' });
     token = other.token;
     await call('GET', '/api/campaigns/' + c.id, null, 404);
+    await call('GET', `/api/campaigns/${c.id}/ads`, null, 404);
+    await call('POST', `/api/campaigns/${c.id}/optimize`, null, 404);
     token = '';
     await call('GET', '/api/me', null, 401);
 

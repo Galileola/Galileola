@@ -1,52 +1,110 @@
-const dns = require('dns').promises;
+const dns = require('dns');
 const net = require('net');
+const http = require('http');
+const https = require('https');
+const { Anthropic } = require('@anthropic-ai/sdk');
 const { state, save, id } = require('./db');
 
 const MOCK = !process.env.ANTHROPIC_API_KEY;
-const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-5';
+const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
+const EFFORT = process.env.ANTHROPIC_EFFORT || ''; // low | medium | high | xhigh | max; empty = model default
+// Models that accept server-side refusal fallbacks (`fallbacks: "default"`).
+const FALLBACK_MODELS = ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-opus-5', 'claude-fable-5-2', 'claude-fable-5-1', 'claude-mythos-5-2', 'claude-mythos-5-1'];
+
+const userError = (msg) => Object.assign(new Error(msg), { status: 400 });
 
 // ---------- safe product page fetch (SSRF guarded) ----------
+// Private, loopback, link-local, carrier-grade NAT, documentation, multicast and reserved ranges.
+// BlockList checks IPv4-mapped IPv6 (::ffff:a.b.c.d) against the IPv4 rules. Do NOT add ::ffff:0:0/96 here:
+// BlockList also matches every plain IPv4 address against it, which would block all links.
+const BLOCKED = new net.BlockList();
+for (const [a, p] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4]]) BLOCKED.addSubnet(a, p, 'ipv4');
+for (const [a, p] of [['::', 128], ['::1', 128], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 32], ['2001:db8::', 32], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) BLOCKED.addSubnet(a, p, 'ipv6');
 function isPrivate(ip) {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split('.').map(Number);
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224;
-  }
-  const l = ip.toLowerCase();
-  return l === '::1' || l.startsWith('fc') || l.startsWith('fd') || l.startsWith('fe80') || l.startsWith('::ffff:');
+  const type = net.isIPv6(ip) ? 'ipv6' : net.isIPv4(ip) ? 'ipv4' : null;
+  return !type || BLOCKED.check(ip, type);
+}
+
+// DNS lookup used for the actual connection, so the address that is checked is the one connected to
+// (no gap between check and connect for DNS rebinding).
+function safeLookup(hostname, opts, cb) {
+  dns.lookup(hostname, { all: true }, (err, addrs) => {
+    if (err) return cb(err);
+    if (!addrs.length || addrs.some((a) => isPrivate(a.address))) return cb(userError('URL not allowed'));
+    if (opts && opts.all) return cb(null, addrs);
+    cb(null, addrs[0].address, addrs[0].family);
+  });
+}
+
+const MAX_PAGE = 400000;
+function getPage(u, hops = 0) {
+  if (!['http:', 'https:'].includes(u.protocol)) return Promise.reject(userError('Only http/https URLs'));
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(host) && isPrivate(host)) return Promise.reject(userError('URL not allowed')); // literal IPs skip lookup
+  return new Promise((resolve, reject) => {
+    const req = (u.protocol === 'https:' ? https : http).get(u, { lookup: safeLookup, timeout: 8000, headers: { 'user-agent': 'AdForgeBot/0.2', accept: 'text/html' } }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        if (hops >= 3) return reject(userError('Too many redirects, paste the final URL'));
+        let next;
+        try { next = new URL(res.headers.location, u); } catch { return reject(userError('Invalid URL')); }
+        return getPage(next, hops + 1).then(resolve, reject);
+      }
+      if (res.statusCode >= 400) { res.resume(); return reject(userError('That link returned an error (' + res.statusCode + ')')); }
+      let size = 0;
+      const chunks = [];
+      res.on('data', (c) => {
+        chunks.push(c);
+        size += c.length;
+        if (size >= MAX_PAGE) res.destroy();
+      });
+      res.on('close', () => resolve(Buffer.concat(chunks).toString('utf8').slice(0, MAX_PAGE)));
+      res.on('error', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    });
+    req.on('timeout', () => req.destroy(userError('That link took too long to answer')));
+    req.on('error', (e) => reject(e.status ? e : userError('Could not open that link')));
+  });
 }
 
 async function fetchProductInfo(url) {
   let u;
-  try { u = new URL(url); } catch { throw new Error('Invalid URL'); }
-  if (!['http:', 'https:'].includes(u.protocol)) throw new Error('Only http/https URLs');
-  const addrs = await dns.lookup(u.hostname, { all: true });
-  if (!addrs.length || addrs.some((a) => isPrivate(a.address))) throw new Error('URL not allowed');
-  const res = await fetch(u, { redirect: 'manual', signal: AbortSignal.timeout(8000), headers: { 'user-agent': 'AdForgeBot/0.1' } });
-  if (res.status >= 300 && res.status < 400) throw new Error('Redirects are not followed, paste the final URL');
-  const html = (await res.text()).slice(0, 400000);
+  try { u = new URL(url); } catch { throw userError('Invalid URL'); }
+  const html = await getPage(u);
   const pick = (re) => (html.match(re) || [])[1];
   const title = pick(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)/i) || pick(/<title>([^<]+)/i) || '';
   const desc = pick(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)/i) || pick(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)/i) || '';
   return { title: title.trim(), description: desc.trim() };
 }
 
-// ---------- LLM ----------
-async function llm(system, user) {
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model: MODEL, max_tokens: 2000, system, messages: [{ role: 'user', content: user }] }),
-    signal: AbortSignal.timeout(60000),
-  });
-  if (!res.ok) throw new Error('LLM error ' + res.status);
-  const j = await res.json();
-  return j.content.map((c) => c.text || '').join('');
+// ---------- LLM (Claude via the official SDK, structured JSON output) ----------
+let client;
+async function llmJson(system, user, schema) {
+  client = client || new Anthropic(); // reads ANTHROPIC_API_KEY (and ANTHROPIC_BASE_URL if set)
+  const withFallback = FALLBACK_MODELS.includes(MODEL);
+  const res = await client.beta.messages.create({
+    model: MODEL,
+    max_tokens: 16000,
+    system,
+    messages: [{ role: 'user', content: user }],
+    output_config: { format: { type: 'json_schema', schema }, ...(EFFORT ? { effort: EFFORT } : {}) },
+    // If a safety classifier declines, Anthropic re-runs the request on its recommended fallback model.
+    ...(withFallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}),
+  }, { timeout: 120000 });
+  if (res.stop_reason === 'refusal') throw userError('The AI declined to write this ad. Try rewording the product description.');
+  if (res.stop_reason === 'max_tokens') throw new Error('AI reply was cut off');
+  const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  return JSON.parse(text);
 }
-function parseJson(text) {
-  const m = text.match(/\{[\s\S]*\}/);
-  if (!m) throw new Error('Model did not return JSON');
-  return JSON.parse(m[0]);
-}
+
+const obj = (properties) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
+const SCHEMAS = {
+  copy: obj({ variants: { type: 'array', items: obj({ headline: { type: 'string' }, text: { type: 'string' }, cta: { type: 'string' } }) } }),
+  script: obj({ script: { type: 'string' } }),
+  page: obj({
+    hero: { type: 'string' }, sub: { type: 'string' }, benefits: { type: 'array', items: { type: 'string' } },
+    faq: { type: 'array', items: obj({ q: { type: 'string' }, a: { type: 'string' } }) }, cta: { type: 'string' },
+  }),
+};
 
 function brief(p, market) {
   return `Product: ${p.name}\nDetails: ${p.description}\nAudience: ${p.audience || 'general'}\nTone: ${p.tone || 'friendly'}\nMarket: ${market.name}\nWrite ALL customer-facing text in ${market.language}. Currency: ${market.currency}.`;
@@ -62,22 +120,23 @@ async function generateCopy(p, market) {
       })),
     };
   }
-  const out = await llm(
-    'You are a direct-response ad copywriter. Reply with JSON only: {"variants":[{"headline":"max 40 chars","text":"max 125 chars","cta":"2-3 words"}]}. Exactly 3 variants. Never invent prices, discounts or claims not in the brief.',
-    brief(p, market)
+  const j = await llmJson(
+    'You are a direct-response ad copywriter for Facebook and Instagram ads. Write exactly 3 different variants. Each headline is at most 40 characters, each text at most 125 characters, each cta 2-3 words. Never invent prices, discounts or claims not in the brief.',
+    brief(p, market),
+    SCHEMAS.copy
   );
-  const j = parseJson(out);
   if (!Array.isArray(j.variants) || !j.variants.length) throw new Error('Bad copy output');
   return { variants: j.variants.slice(0, 3) };
 }
 
 async function generateVideoScript(p, market) {
   if (MOCK) return { script: `[${market.language} script] Hook, problem, ${p.name}, call to action.`, avatar: 'avatar_1', voice: 'voice_1' };
-  const out = await llm(
-    'Write a 20-second UGC-style video ad script. Reply with JSON only: {"script":"spoken text"}. Never invent claims.',
-    brief(p, market)
+  const j = await llmJson(
+    'Write a 20-second UGC-style video ad script: only the words the presenter speaks. Never invent claims.',
+    brief(p, market),
+    SCHEMAS.script
   );
-  return { script: parseJson(out).script, avatar: 'avatar_1', voice: 'voice_1' };
+  return { script: j.script, avatar: 'avatar_1', voice: 'voice_1' };
 }
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -171,11 +230,11 @@ async function generatePageContent(p, market) {
       cta: 'Order now',
     };
   }
-  const out = await llm(
-    'Write sales page content. JSON only: {"hero":"","sub":"","benefits":["","",""],"faq":[{"q":"","a":""}],"cta":""}. Never invent prices, reviews or guarantees.',
-    brief(p, market)
+  return llmJson(
+    'Write sales page content: a hero headline, a subtitle, 3 to 5 benefits, 2 to 4 FAQ entries and a short call-to-action button text. Never invent prices, reviews or guarantees.',
+    brief(p, market),
+    SCHEMAS.page
   );
-  return parseJson(out);
 }
 
 function renderPage(c, opts = {}) {
@@ -187,4 +246,4 @@ function renderPage(c, opts = {}) {
 <main><ul>${(c.benefits || []).map((b) => `<li>${esc(b)}</li>`).join('')}</ul>${(c.faq || []).map((f) => `<details><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`).join('')}</main></body></html>`;
 }
 
-module.exports = { MOCK, fetchProductInfo, generateCopy, generateVideoScript, generateImages, createVideoJob, generatePageContent, renderPage };
+module.exports = { MOCK, isPrivate, fetchProductInfo, generateCopy, generateVideoScript, generateImages, createVideoJob, generatePageContent, renderPage };

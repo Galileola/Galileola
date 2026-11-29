@@ -1,11 +1,13 @@
 {
   "defaults": { "market": "EE" },
   "creditCosts": { "copy": 1, "images": 3, "video": 20, "salesPage": 5 },
+  "billingCurrency": "EUR",
   "packs": [
-    { "id": "pack100", "credits": 100, "price": 9.99 },
-    { "id": "pack500", "credits": 500, "price": 34.99 },
-    { "id": "pack2000", "credits": 2000, "price": 99.0 }
+    { "id": "pack100", "credits": 100, "prices": { "EUR": 9.99 } },
+    { "id": "pack500", "credits": 500, "prices": { "EUR": 34.99 } },
+    { "id": "pack2000", "credits": 2000, "prices": { "EUR": 99.0 } }
   ],
+  "optimizer": { "minImpressions": 1000, "pauseBelowBestCtrShare": 0.6, "everyMinutes": 360 },
   "plans": [
     { "id": "starter", "name": "Starter", "price": 29.95, "monthlyCredits": 250 },
     { "id": "plus", "name": "Plus", "price": 49.95, "monthlyCredits": 600 },

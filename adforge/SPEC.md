@@ -12,7 +12,7 @@ Small business owners and creators. Input: a product link or short description. 
 4. Creatives: image ads (3 sizes: feed 1:1, story 9:16, post 4:5), copy variants (headline, text, CTA), video ad (script + avatar + voice job)
 5. Sales page: generated page, editable fields, preview, download HTML
 6. Launch: pick creatives, budget, days, country targeting -> Meta launch
-7. Analytics: impressions, clicks, CTR, spend, orders per campaign
+7. Analytics: impressions, clicks, CTR, spend, orders per campaign; per-ad results and the auto-optimizer
 8. Billing: credits balance, packs, subscription plans, ledger
 
 ## 3. Components
@@ -22,6 +22,7 @@ Small business owners and creators. Input: a product link or short description. 
 - Job status chip (queued / running / done / failed) for video
 - Sales page preview iframe + field editor
 - Campaign table with status and metrics
+- Per-ad table, optimizer suggestion, "Pause the weakest ad" button, auto-optimize switch, change log
 
 ## 4. Design tokens
 Colors: bg #0f1220, surface #181c30, text #eef0f8, muted #9aa1c0, accent #6c7bff, accent2 #2ee6a6, danger #ff5d73. Radius 14px. Font: system-ui stack. Spacing scale 4/8/12/16/24.
@@ -44,6 +45,8 @@ copy 1, image set 3, video 20, sales page 5, launch 0.
 - [ ] Generate sales page HTML and edit fields
 - [ ] Launch campaign (mock or real Meta) with budget validation
 - [ ] Analytics endpoint returns metrics per campaign
+- [ ] One ad per picked copy; per-ad results; optimizer waits for data, pauses only a clear loser, keeps one ad running, never activates or raises budget
+- [ ] Auto-optimize can be switched on per campaign and runs on a schedule
 - [ ] Credits debit, refuse at zero balance, refund on failure
 - [ ] Buying a pack adds credits (mock checkout)
 - [ ] Installable PWA (manifest + service worker)

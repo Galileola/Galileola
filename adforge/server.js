@@ -6,11 +6,13 @@ const { state, save, flush, id } = require('./lib/db');
 const ai = require('./lib/ai');
 const meta = require('./lib/meta');
 const { charged, credit, verifyStripeSig } = require('./lib/credits');
+const { decide } = require('./lib/optimizer');
 
 const app = express();
 const BASE = process.env.PUBLIC_BASE_URL || 'http://localhost:' + (process.env.PORT || 3000);
 const STRIPE = process.env.STRIPE_SECRET_KEY;
 const SIGNUP_CREDITS = +process.env.SIGNUP_CREDITS || 30;
+const OPT_EVERY = Math.max(5, +process.env.OPTIMIZE_EVERY_MIN || cfg.optimizer.everyMinutes);
 
 app.disable('x-powered-by');
 app.use((req, res, next) => {
@@ -76,6 +78,13 @@ function ownCampaign(req) {
   return c;
 }
 const clean = (s, n) => String(s || '').trim().slice(0, n);
+
+// A pack is charged in the client's currency when the pack lists a price for it, otherwise in the billing currency.
+// (Amounts are sent to Stripe in cents, which is right for EUR/GBP/USD; zero-decimal currencies would need care.)
+function priceFor(pack, currency) {
+  const cur = pack.prices[currency] != null ? currency : cfg.billingCurrency;
+  return { currency: cur, amount: pack.prices[cur] };
+}
 
 // Tiny login throttle (per IP+email, 10 tries / 15 min)
 const tries = new Map();
@@ -231,31 +240,85 @@ app.post('/api/campaigns/:id/launch', wrap(async (req, res) => {
   const feed = c.images.find((i) => i.size === 'feed') || c.images[0];
   const r = await meta.launch({
     name: c.name.slice(0, 60), dailyBudgetMinor: Math.round(daily * 100), days, countries, link,
-    creatives: picks.map((i) => ({ ...c.copy[i], imageUrl: feed.url })),
+    creatives: picks.map((i) => ({ ...c.copy[i], copyIndex: i, imageUrl: feed.url })),
   });
-  c.launch = { ...r, dailyBudget: daily, days, countries, currency: m.currency, totalBudget: daily * days, launchedAt: Date.now() };
+  c.launch = { ...r, dailyBudget: daily, days, countries, currency: m.currency, totalBudget: daily * days, launchedAt: Date.now(), autoOptimize: false, optimizerLog: [] };
   save();
   res.json({ launch: c.launch });
 }));
 
 app.get('/api/campaigns/:id/analytics', wrap(async (req, res) => {
-  const c = ownCampaign(req);
-  if (!c.launch) throw bad('Not launched yet');
+  const c = launched(req);
   res.json(await meta.insights({ id: c.id, ...c.launch }));
 }));
+
+// ---------- auto-optimizer (only pauses ads; never activates or raises budget) ----------
+function launched(req) {
+  const c = ownCampaign(req);
+  if (!c.launch) throw bad('Not launched yet');
+  return c;
+}
+const endOf = (l) => l.launchedAt + l.days * 86400000;
+async function optimizerState(c) {
+  const l = c.launch;
+  const ads = await meta.adReport(l);
+  return { ads, recommendation: decide(ads, cfg.optimizer), autoOptimize: !!l.autoOptimize, everyMinutes: OPT_EVERY, log: (l.optimizerLog || []).slice().reverse() };
+}
+async function optimizeOnce(c, by) {
+  const l = c.launch;
+  const rec = decide(await meta.adReport(l), cfg.optimizer);
+  if (rec.action !== 'pause') return rec;
+  await meta.pauseAd(l, rec.adId);
+  const ad = (l.ads || []).find((a) => a.id === rec.adId);
+  if (ad) { ad.status = 'PAUSED'; ad.pausedAt = Date.now(); }
+  l.optimizerLog = [...(l.optimizerLog || []), { at: Date.now(), by, adId: rec.adId, headline: rec.headline, reason: rec.reason }].slice(-50);
+  save();
+  return rec;
+}
+
+app.get('/api/campaigns/:id/ads', wrap(async (req, res) => res.json(await optimizerState(launched(req)))));
+app.post('/api/campaigns/:id/optimize', wrap(async (req, res) => {
+  const c = launched(req);
+  const rec = await optimizeOnce(c, 'you');
+  res.json({ applied: rec.action === 'pause', ...(await optimizerState(c)) });
+}));
+app.patch('/api/campaigns/:id/optimizer', wrap(async (req, res) => {
+  const c = launched(req);
+  if (typeof req.body.auto !== 'boolean') throw bad('auto must be true or false');
+  c.launch.autoOptimize = req.body.auto;
+  save();
+  res.json({ autoOptimize: c.launch.autoOptimize });
+}));
+
+// Runs every OPT_EVERY minutes for campaigns with auto-optimize on that have not ended.
+let optimizing = false;
+async function runAutoOptimizer(now = Date.now()) {
+  if (optimizing) return [];
+  optimizing = true;
+  const results = [];
+  try {
+    for (const c of state.campaigns) {
+      const l = c.launch;
+      if (!l || !l.autoOptimize || !(l.ads || []).length || now > endOf(l)) continue;
+      try { results.push({ id: c.id, ...(await optimizeOnce(c, 'auto')) }); } catch (e) { console.error('optimizer', c.id, e.message); }
+    }
+  } finally { optimizing = false; }
+  return results;
+}
 
 // Billing
 app.post('/api/billing/checkout', wrap(async (req, res) => {
   const pack = cfg.packs.find((p) => p.id === req.body.packId);
   if (!pack) throw bad('Unknown pack');
+  const price = priceFor(pack, marketOf(req.user).currency);
   if (!STRIPE) {
     credit(req.user, pack.credits, 'mock purchase ' + pack.id);
     return res.json({ mock: true, credits: req.user.credits });
   }
   const form = new URLSearchParams({
     mode: 'payment', success_url: BASE + '/?paid=1', cancel_url: BASE + '/',
-    'line_items[0][quantity]': '1', 'line_items[0][price_data][currency]': 'eur',
-    'line_items[0][price_data][unit_amount]': String(Math.round(pack.price * 100)),
+    'line_items[0][quantity]': '1', 'line_items[0][price_data][currency]': price.currency.toLowerCase(),
+    'line_items[0][price_data][unit_amount]': String(Math.round(price.amount * 100)),
     'line_items[0][price_data][product_data][name]': pack.credits + ' credits',
     'metadata[userId]': req.user.id, 'metadata[credits]': String(pack.credits),
   });
@@ -271,6 +334,8 @@ app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 if (require.main === module) {
   const port = process.env.PORT || 3000;
   app.listen(port, () => console.log('AdForge on http://localhost:' + port + (ai.MOCK ? ' (AI mock mode)' : '')));
+  setInterval(() => runAutoOptimizer(), OPT_EVERY * 60000).unref();
   for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { flush(); process.exit(0); });
 }
 module.exports = app;
+module.exports.runAutoOptimizer = runAutoOptimizer;

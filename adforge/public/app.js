@@ -45,6 +45,12 @@
   const field = (label, input) => h('div', {}, h('label', {}, label), input);
   function setCredits(n) { S.user.credits = n; document.getElementById('credits').textContent = n; }
   const cost = (k) => S.cfg.creditCosts[k];
+  const userCurrency = () => S.user.currency || S.cfg.markets[S.user.market].currency;
+  // Same rule as the server: the client's currency if the pack lists it, otherwise the billing currency.
+  function priceFor(pack) {
+    const cur = pack.prices[userCurrency()] != null ? userCurrency() : S.cfg.billingCurrency;
+    return pack.prices[cur] + ' ' + cur;
+  }
   function signOut() {
     S.token = null; S.user = null;
     try { localStorage.removeItem('af_token'); } catch (e) { /* ignore */ }
@@ -108,7 +114,7 @@
     const draw = async () => {
       tabsEl.replaceChildren(...tabs.map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(S.tab === k), onclick: () => { S.tab = k; draw(); } }, l)));
       body.replaceChildren(h('p', { class: 'muted' }, 'Loading...'));
-      try { body.replaceChildren(await tabBody(c, S.tab, async () => { c = await api('GET', '/campaigns/' + id); draw(); })); } catch (e) { body.replaceChildren(h('p', { class: 'err' }, e.message)); }
+      try { body.replaceChildren(...[].concat(await tabBody(c, S.tab, async () => { c = await api('GET', '/campaigns/' + id); draw(); }))); } catch (e) { body.replaceChildren(h('p', { class: 'err' }, e.message)); }
     };
     await draw();
     return [h('h1', {}, c.name), h('p', { class: 'muted' }, c.description.slice(0, 160)), tabsEl, body];
@@ -166,7 +172,8 @@
         const marks = c.copy.map((v, i) => h('input', { type: 'checkbox', checked: i === 0, value: i }));
         const daily = h('input', { type: 'number', min: 1, max: 500, value: 5, step: 1 }), days = h('input', { type: 'number', min: 1, max: 30, value: 7 });
         const countries = h('input', { value: S.cfg.markets[S.user.market].metaCountry, maxlength: 60 });
-        box.append(...c.copy.map((v, i) => h('div', { class: 'copy' }, h('label', {}, marks[i], h('span', {}, h('strong', {}, v.headline), h('br'), v.text)))),
+        box.append(h('p', { class: 'muted' }, 'Pick 2 or 3 texts. Each becomes its own ad, so the optimizer can compare them and pause the weakest.'),
+          ...c.copy.map((v, i) => h('div', { class: 'copy' }, h('label', {}, marks[i], h('span', {}, h('strong', {}, v.headline), h('br'), v.text)))),
           h('div', { class: 'row' }, field('Daily budget (' + (S.user.currency || S.cfg.markets[S.user.market].currency) + ')', daily), field('Days', days)), field('Countries (comma separated codes)', countries),
           button('Launch campaign', async () => {
             const r = await api('POST', `/campaigns/${c.id}/launch`, { dailyBudget: +daily.value, days: +days.value, copyIndexes: marks.filter((m) => m.checked).map((m) => +m.value), countries: countries.value.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean) });
@@ -181,9 +188,44 @@
         const a = await api('GET', `/campaigns/${c.id}/analytics`);
         const stat = (l, v) => h('div', {}, h('div', { class: 'stat' }, String(v)), h('div', { class: 'muted' }, l));
         box.append(h('div', { class: 'row' }, stat('Impressions', a.impressions), stat('Clicks', a.clicks), stat('CTR %', a.ctr), stat('Spend ' + c.launch.currency, a.spend), stat('Orders', a.orders)));
-        if (a.mock) box.append(h('p', { class: 'muted' }, 'Sample numbers (test mode).'));
+        if (a.mock) box.append(h('p', { class: 'muted' }, 'Sample numbers (test mode, time runs faster so you can try the optimizer).'));
         box.append(button('Refresh', async () => refresh(), 'ghost'));
+        return [box, await optimizerCard(c, refresh)];
       }
+    }
+    return box;
+  }
+
+  async function optimizerCard(c, refresh) {
+    const box = h('div', { class: 'card' }, h('h2', {}, 'Ads and auto-optimizer'));
+    const o = await api('GET', `/campaigns/${c.id}/ads`);
+    if (o.ads.length) {
+      const statusChip = (a) => h('span', { class: 'chip ' + (a.status === 'ACTIVE' ? '' : 'warn') }, a.status === 'ACTIVE' ? 'running' : 'paused');
+      box.append(h('div', { class: 'scroll' }, h('table', {},
+        h('tr', {}, ...['Ad', 'Status', 'CTR %', 'Impressions', 'Clicks', 'Spend'].map((t) => h('th', {}, t))),
+        ...o.ads.map((a) => h('tr', {}, h('td', {}, a.headline), h('td', {}, statusChip(a)), h('td', {}, String(a.ctr)), h('td', {}, String(a.impressions)), h('td', {}, String(a.clicks)), h('td', {}, String(a.spend)))))));
+    }
+    const rec = o.recommendation;
+    box.append(h('p', {}, h('strong', {}, rec.action === 'pause' ? 'Suggestion: ' : 'Status: '), rec.reason));
+    if (rec.action === 'pause') {
+      box.append(button('Pause the weakest ad', async () => {
+        const r = await api('POST', `/campaigns/${c.id}/optimize`);
+        toast(r.applied ? 'Ad paused' : 'Nothing to change'); refresh();
+      }));
+    }
+    if (o.ads.length) {
+      const auto = h('input', { type: 'checkbox', checked: o.autoOptimize });
+      auto.addEventListener('change', async () => {
+        auto.disabled = true;
+        try { await api('PATCH', `/campaigns/${c.id}/optimizer`, { auto: auto.checked }); toast(auto.checked ? 'Auto-optimize on' : 'Auto-optimize off'); }
+        catch (e) { auto.checked = !auto.checked; toast(e.message); } finally { auto.disabled = false; }
+      });
+      const hours = o.everyMinutes >= 60 ? Math.round(o.everyMinutes / 60) + ' hours' : o.everyMinutes + ' minutes';
+      box.append(h('div', { class: 'copy', style: 'margin-top:12px' }, h('label', {}, auto,
+        h('span', {}, h('strong', {}, 'Auto-optimize'), h('br'), `Every ${hours}, pause the weakest ad when it clearly lags behind. It only pauses ads, never turns anything on and never raises spend, and always keeps at least one ad running.`))));
+    }
+    if (o.log.length) {
+      box.append(h('h2', { style: 'margin-top:16px' }, 'Changes made'), h('ul', {}, ...o.log.map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: paused "${l.headline}" (${l.by === 'auto' ? 'automatically' : 'by you'})`))));
     }
     return box;
   }
@@ -193,7 +235,7 @@
     return [
       h('h1', {}, 'Credits'),
       h('div', { class: 'card' }, h('p', {}, h('span', { class: 'stat' }, S.user.credits), ' credits left'),
-        h('div', { class: 'row' }, S.cfg.packs.map((p) => h('div', {}, h('strong', {}, p.credits + ' credits'), h('div', { class: 'muted' }, p.price + ' EUR'),
+        h('div', { class: 'row' }, S.cfg.packs.map((p) => h('div', {}, h('strong', {}, p.credits + ' credits'), h('div', { class: 'muted' }, priceFor(p)),
           button('Buy', async () => {
             const r = await api('POST', '/billing/checkout', { packId: p.id });
             if (r.url) location.href = r.url; else { setCredits(r.credits); toast('Credits added (test mode)'); route(); }
