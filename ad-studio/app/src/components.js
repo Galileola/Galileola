@@ -6,6 +6,13 @@ import { fileUrl } from './api';
 
 /** Horizontal list of clients to choose from; "No client" first. */
 export function ClientPicker({ clients, value, onChange, allowNone = true }) {
+  if (!clients.length) {
+    return (
+      <Hint style={{ marginBottom: 14 }}>
+        No saved clients yet. Add them in the Clients tab: then their logo, colours and language fill in by themselves, and you can publish straight to their Facebook and Instagram.
+      </Hint>
+    );
+  }
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 14 }} contentContainerStyle={{ gap: 8 }}>
       {allowNone ? (
