@@ -3,7 +3,7 @@
 Original AI ad platform with the same function set as Zeely AI (product link -> ad copy, image ads, video ad, sales page, Meta launch, analytics, credits). Owner: solopreneur targeting Baltic/Finnish clients first; market, language and currency must stay configurable per client (never hard-code a market).
 
 ## Commands
-- `npm install`, `npm start` (http://localhost:3000), `npm test` (dictionary completeness, optimizer unit test, Claude request test against a local fake API, backend smoke test; must stay green)
+- `npm install`, `npm start` (http://localhost:3000), `npm test` (dictionary completeness, optimizer and advice unit tests, Claude request test against a local fake API, backend smoke test; must stay green)
 - No keys needed: missing keys = mock mode (banner in the UI shows which parts)
 
 ## Layout
@@ -11,6 +11,7 @@ Original AI ad platform with the same function set as Zeely AI (product link -> 
 - `lib/ai.js`: text (Claude via `@anthropic-ai/sdk`, structured JSON output, refusal handling, server-side fallback), image and video providers (HTTP adapters), sales page renderer, SSRF-guarded URL fetch (address checked at connect time, redirects re-checked)
 - `lib/meta.js`: Meta Marketing API (campaign PAUSED -> adset -> one creative + ad per copy), per-ad report, pause ad, insights; test-mode simulation (`META_MOCK_SPEED`)
 - `lib/optimizer.js`: `decide(ads, rules)`, pure function choosing at most one ad to pause
+- `lib/coach.js`: `advise(...)`, pure function giving beginner advice ("What to do now") as `advice.<code>` items; `GET /api/campaigns/:id/report` serves it with totals, per-ad results and the optimizer; `GET /api/results` lists the client's campaigns over time
 - `lib/credits.js`: credit ledger, `charged()` debits first and refunds on failure, Stripe signature check
 - `lib/db.js`: JSON file store (replace with Postgres before real users)
 - `config/markets.json`: markets, credit costs, packs (prices per currency), plans, optimizer rules
@@ -28,6 +29,8 @@ Original AI ad platform with the same function set as Zeely AI (product link -> 
 - Keep all provider calls behind env-configured adapters; add a mock branch for each.
 - Every text the app shows goes through `t()`, with the key added in ALL languages in `public/i18n.js` (`test/i18n.js` fails otherwise). Server errors are `bad(code, englishMsg, status, vars)` with a matching `err.<code>` key; optimizer results carry `code` + `vars` with an `opt.<code>` key. Fixed values sent to the AI (tone) stay English; only their labels are translated. The ad language field is free text and goes to the AI as typed.
 - App language (`uiLang`, Settings) is separate from the ad language (market). Never derive one from the other.
+- Advice compares only the client's own data (their ads with each other, their earlier campaigns). No industry benchmarks or averages unless they come from AdForge's own anonymised campaign data and the Terms allow it.
+- A view may leave optional parts as `null`; `route()` filters them. Inside `h()` children null is skipped, but `replaceChildren(...)` prints it, so filter before spreading.
 
 ## Roadmap (in order)
 1. ~~Auto-optimizer~~ done: per-ad insights, pause the weakest ad (its budget share goes to the rest of the ad set)

@@ -7,6 +7,7 @@ const ai = require('./lib/ai');
 const meta = require('./lib/meta');
 const { charged, credit, verifyStripeSig } = require('./lib/credits');
 const { decide } = require('./lib/optimizer');
+const { advise } = require('./lib/coach');
 
 const app = express();
 const BASE = process.env.PUBLIC_BASE_URL || 'http://localhost:' + (process.env.PORT || 3000);
@@ -280,6 +281,36 @@ async function optimizeOnce(c, by) {
 }
 
 app.get('/api/campaigns/:id/ads', wrap(async (req, res) => res.json(await optimizerState(launched(req)))));
+
+// ---------- results and beginner advice ----------
+async function totalsOf(c) {
+  const tot = await meta.insights({ id: c.id, ...c.launch });
+  return { ...tot, cpc: tot.clicks ? +(tot.spend / tot.clicks).toFixed(2) : null };
+}
+const launchedBy = (userId) => state.campaigns.filter((x) => x.userId === userId && x.launch).sort((a, b) => b.launch.launchedAt - a.launch.launchedAt);
+
+// Everything the Analytics tab shows: totals, per-ad results, optimizer, and "what to do now" advice that compares
+// the campaign with the client's own ads and own earlier campaigns (never with industry averages).
+app.get('/api/campaigns/:id/report', wrap(async (req, res) => {
+  const c = launched(req);
+  const earlierCs = launchedBy(req.user.id).filter((x) => x.launch.launchedAt < c.launch.launchedAt).slice(0, 10);
+  const [totals, opt, earlier] = await Promise.all([
+    totalsOf(c), optimizerState(c), Promise.all(earlierCs.map((x) => totalsOf(x).catch(() => null))),
+  ]);
+  const coach = advise({ launch: c.launch, totals, ads: opt.ads, rec: opt.recommendation, earlier: earlier.filter(Boolean), rules: cfg.optimizer });
+  const ads = opt.ads.map((a) => ({ ...a, best: a.id === coach.bestAdId }));
+  res.json({ ...opt, ads, totals, advice: coach.items, ended: Date.now() > endOf(c.launch) });
+}));
+
+// The client's launched campaigns over time, newest first.
+app.get('/api/results', wrap(async (req, res) => {
+  const rows = await Promise.all(launchedBy(req.user.id).slice(0, 20).map(async (x) => {
+    try {
+      return { id: x.id, name: x.name, launchedAt: x.launch.launchedAt, days: x.launch.days, currency: x.launch.currency, ended: Date.now() > endOf(x.launch), ...(await totalsOf(x)) };
+    } catch (e) { return null; }
+  }));
+  res.json(rows.filter(Boolean));
+}));
 app.post('/api/campaigns/:id/optimize', wrap(async (req, res) => {
   const c = launched(req);
   const rec = await optimizeOnce(c, 'you');

@@ -6,8 +6,9 @@ const crypto = require('crypto');
 const VERSION = process.env.META_API_VERSION || 'v26.0';
 const GRAPH = 'https://graph.facebook.com/' + VERSION;
 const REAL = !!(process.env.META_ACCESS_TOKEN && process.env.META_AD_ACCOUNT_ID && process.env.META_PAGE_ID);
-// Test mode: simulated hours of delivery per real hour, so the optimizer can be tried without waiting days.
-const MOCK_SPEED = Math.max(1, +process.env.META_MOCK_SPEED || 60);
+// Test mode: simulated hours of delivery per real hour (720 = one simulated day every 2 minutes), so the
+// optimizer and the advice can be tried without waiting days.
+const MOCK_SPEED = Math.max(1, +process.env.META_MOCK_SPEED || 720);
 
 async function gcall(path, body) {
   const res = await fetch(GRAPH + path, {
@@ -60,16 +61,19 @@ async function launch({ name, dailyBudgetMinor, days, countries, link, creatives
 
 const ctrOf = (clicks, impressions) => (impressions ? +((clicks / impressions) * 100).toFixed(2) : 0);
 
-// Test mode numbers. Each ad gets its own click rate (first picked copy best, later ones weaker, with a little
-// noise), accrues while ACTIVE and stops at the campaign end date.
+// Test mode numbers that follow the budget: each ad spends its share of the daily budget while running, at a
+// simulated 2.50-4.40 per 1000 views, until the campaign's last day, so the total never exceeds daily x days.
+// Click rates differ per ad (first picked copy best, later ones weaker, with a little noise).
 function mockAd(launch, ad, now = Date.now()) {
   const seed = [...ad.id].reduce((a, ch) => a + ch.charCodeAt(0), 0);
   const until = Math.min(ad.pausedAt || now, now);
   const hours = Math.min(launch.days * 24, Math.max(1, ((until - launch.launchedAt) / 3600000) * MOCK_SPEED));
-  const impressions = Math.round(hours * (150 + (seed % 100)));
+  const share = launch.dailyBudget / Math.max(1, (launch.ads || []).length);
+  const spend = +((share * hours) / 24).toFixed(2);
+  const impressions = Math.round((spend / (2.5 + (seed % 20) / 10)) * 1000);
   const rate = [0.016, 0.011, 0.006, 0.009, 0.013][(ad.rank || 0) % 5] + ((seed % 11) - 5) / 10000;
   const clicks = Math.round(impressions * rate);
-  return { impressions, clicks, ctr: ctrOf(clicks, impressions), spend: +(clicks * 0.31).toFixed(2) };
+  return { impressions, clicks, ctr: ctrOf(clicks, impressions), spend };
 }
 
 // Per-ad status and results: [{ id, headline, copyIndex, status, impressions, clicks, ctr, spend }]
@@ -112,7 +116,8 @@ async function insights(campaign) {
   }
   const j = await gget(`/${campaign.metaCampaignId}/insights`, { fields: 'impressions,clicks,ctr,spend', date_preset: 'maximum' });
   const d = (j.data && j.data[0]) || {};
-  return { impressions: +d.impressions || 0, clicks: +d.clicks || 0, ctr: +d.ctr || 0, spend: +d.spend || 0, orders: 0, mock: false };
+  // orders: null = unknown. Counting real sales needs the Meta pixel on the client's shop (not connected yet).
+  return { impressions: +d.impressions || 0, clicks: +d.clicks || 0, ctr: +d.ctr || 0, spend: +d.spend || 0, orders: null, mock: false };
 }
 
 module.exports = { REAL, VERSION, launch, adReport, pauseAd, insights };

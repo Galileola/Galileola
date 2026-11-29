@@ -15,7 +15,22 @@ suggestion; "Pause the weakest ad" applies it, and "Auto-optimize" does the same
 least 2 running ads have enough impressions and its click rate is clearly below the best one. Because the ads share the
 ad set's daily budget, pausing one moves its share to the others. The optimizer only pauses: it never turns anything on,
 never raises a budget and always keeps one ad running. Thresholds are in `config/markets.json` under `optimizer`
-(`minImpressions`, `pauseBelowBestCtrShare`, `everyMinutes`). In test mode time runs faster (`META_MOCK_SPEED`).
+(`minImpressions`, `pauseBelowBestCtrShare`, `everyMinutes`). In test mode time runs faster (`META_MOCK_SPEED`, default: one simulated day every 2 minutes) and the sample spend follows
+the budget.
+
+## Help for first-time advertisers
+- **Step guide** above each campaign: texts, images, sales page (optional with a product link), launch, results. Done
+  steps get a check; "Go to this step" opens the next one.
+- **Tips** under the hard fields (product link, description, audience, daily budget with a running total, days,
+  countries).
+- **Tap a word** (impressions, clicks, CTR, spend, cost per click, orders) to see a one-line explanation.
+- **What to do now** on the Analytics tab (`lib/coach.js`): too early / turn it on in Ads Manager / pause the weak ad /
+  which ad works best / budget almost used / no clicks / ended.
+- **Comparisons only with the client's own data:** their ads with each other, and this campaign with their earlier
+  campaigns ("Your results over time" on the home screen). No industry averages: they vary too much by country and
+  product to be fair to a beginner. Later, AdForge's own anonymised averages per country and product type could be
+  added once there are enough campaigns (and the Terms say so).
+- Orders show as "–" for real campaigns until the Meta pixel is connected; only test mode has sample orders.
 
 ## Languages
 The app itself is in English, Estonian, Russian and Finnish (`public/i18n.js`). It starts in the browser's language and

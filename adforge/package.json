@@ -5,7 +5,7 @@
   "type": "commonjs",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/i18n.js && node test/optimizer.js && node test/ai-stub.js && node test/smoke.js"
+    "test": "node test/i18n.js && node test/optimizer.js && node test/coach.js && node test/ai-stub.js && node test/smoke.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

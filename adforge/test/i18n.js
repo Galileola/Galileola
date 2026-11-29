@@ -53,6 +53,9 @@ const codes = new Set([...server.matchAll(/\b(?:bad|userError)\('(\w+)'/g), ...s
 check(codes.size > 20, 'error code scan found too few codes');
 for (const c of codes) if (!internal.has(c)) check(`err.${c}` in en, `server error code "${c}" has no err.${c} translation`);
 for (const [, c] of read('lib/optimizer.js').matchAll(/code: '(\w+)'/g)) check(`opt.${c}` in en, `optimizer code "${c}" has no opt.${c} translation`);
+const adviceCodes = [...read('lib/coach.js').matchAll(/code: '(\w+)'/g)].map((m) => m[1]);
+check(adviceCodes.length >= 10, 'advice code scan found too few codes');
+for (const c of adviceCodes) check(`advice.${c}` in en, `advice code "${c}" has no advice.${c} translation`);
 
 // plural sanity: Russian picks the right forms
 const pick = (lang, key, n) => { const v = dict[lang][key]; return v[new Intl.PluralRules(lang).select(n)].replace('{n}', n); };

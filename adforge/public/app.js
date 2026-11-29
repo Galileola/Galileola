@@ -80,7 +80,25 @@
     b.addEventListener('click', act(b, fn));
     return b;
   }
-  const field = (label, input) => h('div', {}, h('label', {}, label), input);
+  const field = (label, input, hint) => h('div', {}, h('label', {}, label), input, hint ? h('p', { class: 'hint' }, hint) : null);
+  const money = (v, cur) => new Intl.NumberFormat(lang, { style: 'currency', currency: cur }).format(v);
+  // Tap-to-explain: term(label, glossKey) is a button; tapping it shows that word's explanation in `box`.
+  function explainer() {
+    const box = h('p', { class: 'explain', hidden: true, 'aria-live': 'polite' });
+    let open = null;
+    const term = (label, key) => {
+      const b = h('button', { type: 'button', class: 'term', 'aria-expanded': 'false' }, label);
+      b.addEventListener('click', () => {
+        open = open === key ? null : key;
+        box.hidden = !open;
+        box.textContent = open ? t(key) : '';
+        (b.closest('.card') || document).querySelectorAll('.term').forEach((x) => x.setAttribute('aria-expanded', 'false'));
+        b.setAttribute('aria-expanded', String(!!open));
+      });
+      return b;
+    };
+    return { box, term, hint: () => h('p', { class: 'hint' }, t('gloss.hint')) };
+  }
   function setCredits(n) { S.user.credits = n; document.getElementById('credits').textContent = n; }
   const cost = (k) => S.cfg.creditCosts[k];
   const withCost = (label, k) => `${label} (${credits(cost(k))})`;
@@ -140,6 +158,7 @@
 
   async function listView() {
     const camps = await api('GET', '/campaigns');
+    const results = camps.some((c) => c.launch) ? await api('GET', '/results') : [];
     const url = h('input', { type: 'url', placeholder: 'https://your-shop.com/product' });
     const name = h('input', { placeholder: t('list.namePh'), maxlength: 80 });
     const desc = h('textarea', { placeholder: t('list.descPh'), maxlength: 1500 });
@@ -152,10 +171,41 @@
     });
     return [
       h('h1', {}, t('list.new')),
-      h('div', { class: 'card' }, field(t('list.link'), url), h('p', { class: 'muted' }, t('list.or')), field(t('list.name'), name), field(t('list.desc'), desc),
-        h('div', { class: 'row' }, field(t('list.audience'), aud), field(t('list.tone'), tone)), go),
+      h('div', { class: 'card' }, field(t('list.link'), url, t('tip.link')), h('p', { class: 'muted' }, t('list.or')), field(t('list.name'), name), field(t('list.desc'), desc, t('tip.desc')),
+        h('div', { class: 'row' }, field(t('list.audience'), aud, t('tip.audience')), field(t('list.tone'), tone)), go),
       h('h1', {}, t('list.yours')),
       h('div', { class: 'list' }, camps.length ? camps.map((c) => h('a', { class: 'item', href: '#/c/' + c.id }, h('span', {}, c.name), h('span', { class: 'chip ' + (c.launch ? '' : 'warn') }, c.launch ? t('list.launched') : t('list.draft')))) : h('p', { class: 'muted' }, t('list.empty'))),
+      results.length ? resultsCard(results) : null,
+    ];
+  }
+
+  // The client's own campaigns side by side, newest first. The best click rate (with enough data) gets a chip.
+  function resultsCard(rows) {
+    const ex = explainer();
+    const ready = rows.filter((r) => r.impressions >= S.cfg.optimizer.minImpressions);
+    const best = ready.length >= 2 ? ready.reduce((a, b) => (b.ctr > a.ctr ? b : a)) : null;
+    const th = (label, key) => h('th', {}, key ? ex.term(label, key) : label);
+    return h('div', { class: 'card' }, h('h2', {}, t('results.title')), h('p', { class: 'hint' }, t('results.hint')),
+      h('div', { class: 'scroll' }, h('table', {},
+        h('tr', {}, th(t('results.campaign')), th(t('stats.ctr'), 'gloss.ctr'), th(t('stats.clicks'), 'gloss.clicks'), th(t('stats.spendCol'), 'gloss.spend'), th(t('stats.cpcCol'), 'gloss.cpc')),
+        ...rows.map((r) => h('tr', {},
+          h('td', { class: 'name' }, h('a', { href: '#/c/' + r.id }, r.name), best && best.id === r.id ? [' ', h('span', { class: 'chip' }, t('opt.best'))] : null,
+            h('div', { class: 'hint' }, `${t('results.started')}: ${new Date(r.launchedAt).toLocaleDateString(lang)}`)),
+          h('td', { class: 'n' }, num(r.ctr)), h('td', { class: 'n' }, num(r.clicks)),
+          h('td', { class: 'n' }, money(r.spend, r.currency)), h('td', { class: 'n' }, r.cpc == null ? '–' : money(r.cpc, r.currency)))))),
+      ex.box, ex.hint());
+  }
+
+  // Step guide shown above a campaign's tabs: done steps get a check, the current one is highlighted.
+  // The sales page is optional when the campaign already has a product link.
+  function guide(c, go) {
+    const steps = [['copy', c.copy.length > 0], ['images', c.images.length > 0], ['page', !!c.page, !!c.url && !c.page], ['launch', !!c.launch], ['stats', false]];
+    const cur = c.launch ? 'stats' : (steps.find(([, done, optional]) => !done && !optional) || ['launch'])[0];
+    return [
+      h('ol', { class: 'steps', 'aria-label': t('guide.title') }, ...steps.map(([k, done, optional], i) =>
+        h('li', { class: k === cur ? 'now' : done ? 'done' : '', 'aria-current': k === cur ? 'step' : null }, `${done ? '✓' : i + 1} ${t('tab.' + k)}`, optional ? ` (${t('guide.optional')})` : ''))),
+      h('p', { class: 'hint' }, h('strong', {}, t('guide.next', { step: t('tab.' + cur) })), ' ', t('guide.hint.' + cur)),
+      S.tab !== cur ? h('button', { class: 'ghost small', type: 'button', onclick: () => go(cur) }, t('guide.go')) : null,
     ];
   }
 
@@ -164,13 +214,15 @@
     const body = h('div');
     const tabsEl = h('div', { class: 'tabs', role: 'tablist' });
     const tabs = ['copy', 'images', 'video', 'page', 'launch', 'stats'];
+    const guideEl = h('div', { class: 'guide' });
     const draw = async () => {
+      guideEl.replaceChildren(...guide(c, (k) => { S.tab = k; draw(); }).filter(Boolean));
       tabsEl.replaceChildren(...tabs.map((k) => h('button', { role: 'tab', 'aria-selected': String(S.tab === k), onclick: () => { S.tab = k; draw(); } }, t('tab.' + k))));
       body.replaceChildren(h('p', { class: 'muted' }, t('loading')));
       try { body.replaceChildren(...[].concat(await tabBody(c, S.tab, async () => { c = await api('GET', '/campaigns/' + id); draw(); }))); } catch (e) { body.replaceChildren(h('p', { class: 'err' }, e.message)); }
     };
     await draw();
-    return [h('h1', {}, c.name), h('p', { class: 'muted' }, c.description.slice(0, 160)), tabsEl, body];
+    return [h('h1', {}, c.name), h('p', { class: 'muted' }, c.description.slice(0, 160)), guideEl, tabsEl, body];
   }
 
   async function tabBody(c, tab, refresh) {
@@ -227,9 +279,17 @@
         const marks = c.copy.map((v, i) => h('input', { type: 'checkbox', checked: i === 0, value: i }));
         const daily = h('input', { type: 'number', min: 1, max: 500, value: 5, step: 1 }), days = h('input', { type: 'number', min: 1, max: 30, value: 7 });
         const countries = h('input', { value: S.cfg.markets[S.user.market].metaCountry, maxlength: 60 });
+        const cur = userCurrency();
+        const total = h('p', { class: 'hint' });
+        const updateTotal = () => {
+          const d = +daily.value, n = Math.floor(+days.value);
+          total.textContent = d > 0 && n > 0 ? t('tip.total', { total: d * n, currency: cur, days: t('days.n', { n }) }) : '';
+        };
+        daily.addEventListener('input', updateTotal); days.addEventListener('input', updateTotal); updateTotal();
         box.append(h('p', { class: 'muted' }, t('launch.pickHint')),
           ...c.copy.map((v, i) => h('div', { class: 'copy' }, h('label', {}, marks[i], h('span', {}, h('strong', {}, v.headline), h('br'), v.text)))),
-          h('div', { class: 'row' }, field(t('launch.daily', { currency: userCurrency() }), daily), field(t('launch.days'), days)), field(t('launch.countries'), countries),
+          h('div', { class: 'row' }, field(t('launch.daily', { currency: cur }), daily, t('tip.daily', { low: 5, high: 10, currency: cur })), field(t('launch.days'), days, t('tip.days'))),
+          total, field(t('launch.countries'), countries, t('tip.countries')),
           button(t('launch.go'), async () => {
             const r = await api('POST', `/campaigns/${c.id}/launch`, { dailyBudget: +daily.value, days: +days.value, copyIndexes: marks.filter((m) => m.checked).map((m) => +m.value), countries: countries.value.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean) });
             toast(r.launch.mock ? t('launch.mockToast') : t('launch.realToast')); refresh();
@@ -240,25 +300,41 @@
       box.append(h('h2', {}, t('stats.title')));
       if (!c.launch) box.append(h('p', { class: 'muted' }, t('stats.notLaunched')));
       else {
-        const a = await api('GET', `/campaigns/${c.id}/analytics`);
-        const stat = (label, v) => h('div', {}, h('div', { class: 'stat' }, num(v)), h('div', { class: 'muted' }, label));
-        box.append(h('div', { class: 'row' }, stat(t('stats.impressions'), a.impressions), stat(t('stats.clicks'), a.clicks), stat(t('stats.ctr'), a.ctr), stat(t('stats.spend', { currency: c.launch.currency }), a.spend), stat(t('stats.orders'), a.orders)));
+        const r = await api('GET', `/campaigns/${c.id}/report`);
+        const a = r.totals, cur = c.launch.currency;
+        const ex = explainer();
+        const stat = (label, key, v) => h('div', {}, h('div', { class: 'stat' }, v), ex.term(label, key));
+        const maybe = (v) => (v == null ? '–' : num(v));
+        box.append(h('div', { class: 'row' },
+          stat(t('stats.impressions'), 'gloss.impressions', num(a.impressions)), stat(t('stats.clicks'), 'gloss.clicks', num(a.clicks)),
+          stat(t('stats.ctr'), 'gloss.ctr', num(a.ctr)), stat(t('stats.spend', { currency: cur }), 'gloss.spend', num(a.spend)),
+          stat(t('stats.cpc', { currency: cur }), 'gloss.cpc', maybe(a.cpc)), stat(t('stats.orders'), 'gloss.orders', maybe(a.orders))), ex.box, ex.hint());
         if (a.mock) box.append(h('p', { class: 'muted' }, t('stats.mock')));
         box.append(button(t('refresh'), async () => refresh(), 'ghost'));
-        return [box, await optimizerCard(c, refresh)];
+        return [adviceCard(r), box, optimizerCard(c, r, refresh)];
       }
     }
     return box;
   }
 
-  async function optimizerCard(c, refresh) {
+  // "What to do now": advice from the campaign's own numbers (its ads compared, and the client's earlier campaigns).
+  function adviceCard(r) {
+    return h('div', { class: 'card advice' }, h('h2', {}, t('advice.title')),
+      h('ul', {}, ...r.advice.map((x) => h('li', { class: x.kind }, has('advice.' + x.code) ? t('advice.' + x.code, x.vars || {}) : x.code))));
+  }
+
+  function optimizerCard(c, o, refresh) {
     const box = h('div', { class: 'card' }, h('h2', {}, t('opt.title')));
-    const o = await api('GET', `/campaigns/${c.id}/ads`);
+    const ex = explainer();
     if (o.ads.length) {
       const statusChip = (a) => h('span', { class: 'chip ' + (a.status === 'ACTIVE' ? '' : 'warn') }, a.status === 'ACTIVE' ? t('opt.running') : t('opt.paused'));
+      const th = (key, gloss) => h('th', {}, gloss ? ex.term(t(key), gloss) : t(key));
       box.append(h('div', { class: 'scroll' }, h('table', {},
-        h('tr', {}, ...['opt.ad', 'opt.status', 'stats.ctr', 'stats.impressions', 'stats.clicks', 'stats.spendCol'].map((k) => h('th', {}, t(k)))),
-        ...o.ads.map((a) => h('tr', {}, h('td', {}, a.headline), h('td', {}, statusChip(a)), h('td', {}, num(a.ctr)), h('td', {}, num(a.impressions)), h('td', {}, num(a.clicks)), h('td', {}, num(a.spend)))))));
+        h('tr', {}, th('opt.ad'), th('stats.ctr', 'gloss.ctr'), th('stats.impressions', 'gloss.impressions'), th('stats.clicks', 'gloss.clicks'), th('stats.spendCol', 'gloss.spend')),
+        ...o.ads.map((a) => h('tr', {},
+          h('td', { class: 'name' }, a.headline, h('div', { class: 'chips' }, statusChip(a), a.best ? h('span', { class: 'chip' }, t('opt.best')) : null)),
+          h('td', { class: 'n' }, num(a.ctr)), h('td', { class: 'n' }, num(a.impressions)), h('td', { class: 'n' }, num(a.clicks)), h('td', { class: 'n' }, num(a.spend)))))),
+        ex.box);
     }
     const rec = o.recommendation;
     const reason = rec.code && has('opt.' + rec.code) ? t('opt.' + rec.code, rec.vars || {}) : rec.reason;
@@ -344,7 +420,7 @@
       else if (hash === '#/auth') { location.hash = '#/'; return; }
       else view = await listView();
     } catch (e) { view = [h('p', { class: 'err' }, e.message)]; }
-    $app.replaceChildren(...view);
+    $app.replaceChildren(...view.filter(Boolean)); // views may leave optional parts as null
     window.scrollTo(0, 0);
   }
   window.addEventListener('hashchange', route);

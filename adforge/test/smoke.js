@@ -77,7 +77,13 @@ const srv = app.listen(0, async () => {
     assert.deepStrictEqual(l.launch.ads.map((a) => a.copyIndex), [0, 1, 2], 'one ad per picked copy');
     await call('POST', `/api/campaigns/${c.id}/launch`, { dailyBudget: 5, days: 3 }, 409);
     const an = await call('GET', `/api/campaigns/${c.id}/analytics`);
-    assert(an.impressions > 0 && an.ctr > 0);
+    assert(an.impressions > 0 && an.spend > 0, 'delivery starts right away (clicks may still be 0)');
+
+    // report for the Analytics tab: fresh campaign -> too early, nothing to compare yet
+    let rep = await call('GET', `/api/campaigns/${c.id}/report`);
+    assert.deepStrictEqual(rep.advice.map((x) => x.code), ['too_early']);
+    assert(rep.totals.impressions > 0 && rep.ads.length === 3 && rep.totals.spend <= l.launch.totalBudget);
+    assert.strictEqual(rep.ads.filter((a) => a.best).length, 0);
 
     // auto-optimizer: waits for data, then pauses the clear loser, then stops when the rest are close
     let o = await call('GET', `/api/campaigns/${c.id}/ads`);
@@ -93,6 +99,13 @@ const srv = app.listen(0, async () => {
     assert.strictEqual(o.recommendation.code, 'pause');
     assert.strictEqual(o.recommendation.vars.headline, l.launch.ads[2].headline);
     const weakest = o.recommendation.adId;
+    rep = await call('GET', `/api/campaigns/${c.id}/report`);
+    assert.deepStrictEqual(rep.advice.map((x) => x.code).slice(0, 2), ['pause_weak', 'best_ad'], JSON.stringify(rep.advice));
+    assert.strictEqual(rep.ads.find((a) => a.best).id, l.launch.ads[0].id, 'first picked copy is best in test mode');
+    assert(rep.advice[1].vars.ratio > 1.2);
+    assert(rep.totals.spend <= l.launch.totalBudget, 'test-mode spend follows the budget');
+    assert(rep.totals.cpc > 0);
+    assert(!rep.advice.some((x) => x.code.startsWith('history')), 'first campaign has nothing earlier to compare with');
     assert.strictEqual(weakest, l.launch.ads[2].id, 'weakest test ad is paused');
     r2 = await call('POST', `/api/campaigns/${c.id}/optimize`);
     assert.strictEqual(r2.applied, true);
@@ -115,12 +128,29 @@ const srv = app.listen(0, async () => {
     const buy = await call('POST', '/api/billing/checkout', { packId: 'pack100' });
     assert.strictEqual(buy.credits, 101);
 
+    // own campaigns over time: a second campaign is compared with the first
+    await call('POST', `/api/campaigns/${c2.id}/copy`);
+    await call('POST', `/api/campaigns/${c2.id}/images`, {});
+    await call('POST', `/api/campaigns/${c2.id}/page`);
+    await call('POST', `/api/campaigns/${c2.id}/launch`, { dailyBudget: 5, days: 3, copyIndexes: [0] });
+    state.campaigns.find((x) => x.id === c2.id).launch.launchedAt -= 2 * 3600000;
+    const rep2 = await call('GET', `/api/campaigns/${c2.id}/report`);
+    const hist = rep2.advice.find((x) => x.code.startsWith('history'));
+    assert(hist, 'compared with the earlier campaign: ' + JSON.stringify(rep2.advice));
+    assert.strictEqual(hist.code, 'history_better', 'only the strongest copy ran, so it beats the first campaign');
+    assert.strictEqual(hist.vars.count, 1);
+    const results = await call('GET', '/api/results');
+    assert.deepStrictEqual(results.map((x) => x.id), [c2.id, c.id], 'newest first');
+    assert(results.every((x) => x.ctr > 0 && x.cpc > 0 && x.currency === 'EUR'));
+
     // isolation: another user cannot see this campaign
     const other = await call('POST', '/api/register', { email: 'c@d.co', password: 'longenough1' });
     token = other.token;
     assert.strictEqual((await call('GET', '/api/campaigns/' + c.id, null, 404)).code, 'campaign_not_found');
     await call('GET', `/api/campaigns/${c.id}/ads`, null, 404);
     await call('POST', `/api/campaigns/${c.id}/optimize`, null, 404);
+    await call('GET', `/api/campaigns/${c.id}/report`, null, 404);
+    assert.deepStrictEqual(await call('GET', '/api/results'), [], 'results are per user');
     token = '';
     assert.strictEqual((await call('GET', '/api/me', null, 401)).code, 'not_signed_in');
 
