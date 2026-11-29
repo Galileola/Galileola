@@ -1,0 +1,25 @@
+{
+  "defaults": { "market": "EE" },
+  "creditCosts": { "copy": 1, "images": 3, "video": 20, "salesPage": 5 },
+  "packs": [
+    { "id": "pack100", "credits": 100, "price": 9.99 },
+    { "id": "pack500", "credits": 500, "price": 34.99 },
+    { "id": "pack2000", "credits": 2000, "price": 99.0 }
+  ],
+  "plans": [
+    { "id": "starter", "name": "Starter", "price": 29.95, "monthlyCredits": 250 },
+    { "id": "plus", "name": "Plus", "price": 49.95, "monthlyCredits": 600 },
+    { "id": "growth", "name": "Growth", "price": 79.95, "monthlyCredits": 1200 }
+  ],
+  "markets": {
+    "EE": { "name": "Estonia", "language": "Estonian", "langCode": "et", "currency": "EUR", "metaCountry": "EE" },
+    "LV": { "name": "Latvia", "language": "Latvian", "langCode": "lv", "currency": "EUR", "metaCountry": "LV" },
+    "LT": { "name": "Lithuania", "language": "Lithuanian", "langCode": "lt", "currency": "EUR", "metaCountry": "LT" },
+    "FI": { "name": "Finland", "language": "Finnish", "langCode": "fi", "currency": "EUR", "metaCountry": "FI" },
+    "NL": { "name": "Netherlands", "language": "Dutch", "langCode": "nl", "currency": "EUR", "metaCountry": "NL" },
+    "GB": { "name": "United Kingdom", "language": "English", "langCode": "en", "currency": "GBP", "metaCountry": "GB" },
+    "US": { "name": "United States", "language": "English", "langCode": "en", "currency": "USD", "metaCountry": "US" },
+    "DE": { "name": "Germany", "language": "German", "langCode": "de", "currency": "EUR", "metaCountry": "DE" },
+    "RU": { "name": "Russian-speaking audience", "language": "Russian", "langCode": "ru", "currency": "EUR", "metaCountry": "EE" }
+  }
+}
