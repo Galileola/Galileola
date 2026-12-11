@@ -51,7 +51,7 @@ The phone app loads prices straight from Yahoo Finance, so you can add **any** t
 
 ## The web version (GitHub Pages)
 
-`npm run build:pages` builds the web app into `docs/trade/`, next to SPEAK POWER in `docs/`. It appears at `https://<owner>.github.io/<repo>/trade/`. On an iPhone, open it in Safari and tap **Share → Add to Home Screen**.
+`npm run build:pages` builds the web app into `docs/trade/`. It appears at `https://<owner>.github.io/<repo>/trade/`, and the site's main address (`docs/index.html`) forwards there. On an iPhone, open it in Safari and tap **Share → Add to Home Screen**.
 
 Browsers aren't allowed to read Yahoo directly, so the web version uses price files in `docs/trade/data/`. The workflow `.github/workflows/trade-mind-data.yml` refreshes them on weekdays after the US close and commits them. Notes:
 

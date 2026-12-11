@@ -1,4 +1,4 @@
-// Shared look: deep navy with gold, like SPEAK POWER, plus colours for signals.
+// Shared look: deep navy with gold, plus colours for signals.
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 
