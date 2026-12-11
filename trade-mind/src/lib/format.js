@@ -34,3 +34,12 @@ export const day = (d, months) => {
 export const year = (d) => (Number.isFinite(d) ? new Date(d * 86400000).getUTCFullYear() : '—');
 
 export const fill = (text, vars) => String(text).replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? ''));
+
+// "3 h ago" style age of a unix time (seconds); t.ago holds the words.
+export const ago = (sec, t, now = Date.now()) => {
+  const m = Math.max(0, Math.round((now / 1000 - sec) / 60));
+  if (m < 60) return fill(t.ago.min, { n: Math.max(1, m) });
+  const h = Math.round(m / 60);
+  if (h < 48) return fill(t.ago.h, { n: h });
+  return fill(t.ago.d, { n: Math.round(h / 24) });
+};

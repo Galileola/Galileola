@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text } from 'react-native';
-import { C, Card, Button, Badge, s } from '../ui';
+import { C, Card, Button, Badge, NewsTag, s } from '../ui';
 import { money, pct, day, fill } from '../lib/format';
 import { outcomeOf } from '../lib/store';
 
@@ -12,6 +12,11 @@ export default function Record({ lang, state, results, onClear }) {
   });
   const judged = rows.filter((r) => r.o && r.o.judged);
   const right = judged.filter((r) => r.o.right).length;
+  // AI calls and news calls are scored separately.
+  const tally = (by) => {
+    const js = judged.filter((r) => (r.j.by || 'ai') === by);
+    return js.length ? fill(t.rightOf, { right: js.filter((r) => r.o.right).length, n: js.length }) : t.noneYet;
+  };
 
   return (
     <View style={{ gap: 14 }}>
@@ -22,6 +27,7 @@ export default function Record({ lang, state, results, onClear }) {
       {judged.length > 0 && (
         <Card>
           <Text style={s.title}>{fill(t.journalSummary, { n: judged.length, right, pct: pct(right / judged.length, 0) })}</Text>
+          <Text style={s.small}>{fill(t.journalSplit, { ai: tally('ai'), news: tally('news') })}</Text>
         </Card>
       )}
       {!rows.length && <Text style={s.body}>{t.journalEmpty}</Text>}
@@ -29,7 +35,10 @@ export default function Record({ lang, state, results, onClear }) {
         <Card key={j.id} style={{ gap: 7 }}>
           <View style={s.row}>
             <Text style={s.h3}>{j.symbol}</Text>
-            <Badge action={j.action} t={t} />
+            <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+              {j.by === 'news' ? <NewsTag t={t} /> : null}
+              <Badge action={j.action} t={t} />
+            </View>
           </View>
           <Text style={s.small}>{day(j.day, lang.months)} · {fill(t.at, { price: money(j.price, j.cur) })}</Text>
           {o && (

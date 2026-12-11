@@ -1,7 +1,7 @@
 // Turns the Expo web export (dist/) into the GitHub Pages site at docs/trade/
 // (docs/index.html forwards there). The app's JavaScript is inlined into index.html,
 // so the page works at https://<user>.github.io/<repo>/trade/. The daily price
-// files in docs/trade/data/ are left untouched.
+// and headline files in docs/trade/data/ and docs/trade/news/ are left untouched.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

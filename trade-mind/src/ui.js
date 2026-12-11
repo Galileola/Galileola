@@ -43,6 +43,21 @@ export const Badge = ({ action, t, big }) => {
   );
 };
 
+// Marks a signal that the news changed.
+export const NewsTag = ({ t }) => (
+  <View style={[s.badge, { backgroundColor: '#2B2F4F', borderWidth: 1, borderColor: '#6E78C9' }]}>
+    <Text style={[s.badgeText, { color: '#C9CEF5', fontSize: 11 }]}>{t.newsTag}</Text>
+  </View>
+);
+
+// Headline score as shapes and a sign, never colour alone: ▼▼ −2 … ▲▲ +2.
+export const ScoreMark = ({ score }) => {
+  const v = Math.round(score || 0);
+  const icon = v >= 2 ? '▲▲' : v === 1 ? '▲' : v === 0 ? '●' : v === -1 ? '▼' : '▼▼';
+  const color = v > 0 ? C.good : v < 0 ? C.bad : C.muted;
+  return <Text style={{ color, fontWeight: '800', fontSize: 12, minWidth: 44 }}>{icon} {v > 0 ? `+${v}` : v < 0 ? `−${-v}` : '0'}</Text>;
+};
+
 export const Row = ({ label, value, strong }) => (
   <View style={s.row}>
     <Text style={[s.small, { flexShrink: 1 }]}>{label}</Text>

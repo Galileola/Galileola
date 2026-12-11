@@ -16,6 +16,7 @@ const guessLang = () => {
 
 export const freshState = () => ({
   v: 1, lang: guessLang(), style: 'patient', account: 10000, riskPct: 1, cost: 0.1,
+  news: 'adjust',
   watchlist: [...DEFAULT_WATCHLIST], journal: [],
 });
 
@@ -30,15 +31,23 @@ export async function loadState() {
 export const saveState = (state) => AsyncStorage.setItem(KEY, JSON.stringify(state)).catch(() => {});
 
 // Adds today's signal for a stock to the record when it is new: every BUY and
-// SELL, plus the first signal the AI gives for a stock on this device.
+// SELL, plus the first signal the app gives for a stock on this device. Each
+// entry notes who made the call: the AI ('ai') or strong news ('news'). If the
+// news changes a call later the same day, the entry is updated.
 export const recordSignal = (journal, a) => {
   if (!a || a.error) return journal;
   const id = `${a.symbol}:${a.date}`;
-  if (journal.some((j) => j.id === id)) return journal;
-  const first = !journal.some((j) => j.symbol === a.symbol);
   const { action } = a.signal;
+  const by = a.signal.by || 'ai';
+  const old = journal.find((j) => j.id === id);
+  if (old) {
+    if (old.action === action && (old.by || 'ai') === by) return journal;
+    if (action !== 'buy' && action !== 'sell' && old.action !== 'buy' && old.action !== 'sell') return journal;
+    return journal.map((j) => (j.id === id ? { ...j, action, by, price: a.signal.price, at: Date.now() } : j));
+  }
+  const first = !journal.some((j) => j.symbol === a.symbol);
   if (!first && action !== 'buy' && action !== 'sell') return journal;
-  return [{ id, symbol: a.symbol, day: a.date, action, price: a.signal.price, cur: a.currency, at: Date.now() }, ...journal].slice(0, 200);
+  return [{ id, symbol: a.symbol, day: a.date, action, by, price: a.signal.price, cur: a.currency, at: Date.now() }, ...journal].slice(0, 200);
 };
 
 // What happened after a recorded signal, given that stock's daily closes.

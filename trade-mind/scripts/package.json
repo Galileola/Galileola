@@ -1,0 +1,8 @@
+{
+  "name": "trade-mind-scripts",
+  "private": true,
+  "description": "Packages for the daily data job (.github/workflows/trade-mind-data.yml). The app does not use these.",
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.20.0"
+  }
+}

@@ -55,8 +55,10 @@ export const computeIndicators = (bars, bench) => {
 };
 
 // Raw (unscaled) feature vector for bar t, or null while history is too short.
-export const featureVector = (ind, t) => {
-  if (t < WARMUP) return null;
+// Young stocks start earlier (warmup 60): features that need a longer window
+// read as 0 until they exist.
+export const featureVector = (ind, t, warmup = WARMUP) => {
+  if (t < warmup) return null;
   const c = ind.c[t];
   const vol = ind.vol20[t], volLong = ind.vol252[t];
   const x = [

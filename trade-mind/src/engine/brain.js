@@ -26,7 +26,12 @@ export const DEFAULTS = {
   memory: 0.995,     // how fast old expert results fade (half-life about 140 days)
   trust: 8,          // how strongly the AI favours the experts that are winning
   learnDays: 126,    // learning time before the first decision counts
+  warmup: WARMUP,    // first day the AI looks at (needs a year of history)
 };
+
+// A stock listed for under about 1.5 years cannot fill the full one-year
+// warm-up. It runs on a short warm-up instead, with less to learn from.
+export const YOUNG = { warmup: 60, learnDays: 40 };
 
 export const resolveOptions = (options = {}) => {
   const base = { ...DEFAULTS, ...options };
@@ -38,7 +43,7 @@ export const resolveOptions = (options = {}) => {
 const dayReturn = (ind, t, dPrev2, dPrev1, cost) =>
   dPrev2 * (ind.o[t] / ind.c[t - 1] - 1) + dPrev1 * (ind.c[t] / ind.o[t] - 1) - cost * Math.abs(dPrev1 - dPrev2);
 
-export const minimumBars = (o = DEFAULTS) => WARMUP + o.learnDays + 20;
+export const minimumBars = (o = DEFAULTS) => (o.warmup ?? WARMUP) + o.learnDays + 20;
 
 export const runBrain = (bars, bench, options = {}) => {
   const o = resolveOptions(options);
@@ -51,7 +56,8 @@ export const runBrain = (bars, bench, options = {}) => {
   const scaler = new Scaler(FEATURES.length);
   const logit = new OnlineLogistic(FEATURES.length);
   const z = new Array(n).fill(null);
-  const start = WARMUP + o.learnDays;
+  const W = o.warmup;
+  const start = W + o.learnDays;
 
   const pos = experts.map(() => new Array(n).fill(0));
   const score = new Array(E).fill(0);
@@ -68,7 +74,7 @@ export const runBrain = (bars, bench, options = {}) => {
   for (let t = 1; t < n; t++) {
     // 1. Learn from the day whose `horizon`-day outcome is now known.
     const s = t - o.horizon;
-    if (s >= WARMUP && z[s]) {
+    if (s >= W && z[s]) {
       const fwd = ind.c[t] / ind.c[s] - 1;
       logit.update(z[s], fwd > 0 ? 1 : 0);
       if (s >= start) {
@@ -79,7 +85,7 @@ export const runBrain = (bars, bench, options = {}) => {
     }
 
     // 3a. Score every expert (and the AI) on today's real result.
-    if (t >= 2 && t > WARMUP) {
+    if (t >= 2 && t > W) {
       for (let i = 0; i < E; i++) {
         const r = dayReturn(ind, t, pos[i][t - 2], pos[i][t - 1], o.cost);
         score[i] = o.memory * score[i] + Math.log(1 + r);
@@ -93,10 +99,10 @@ export const runBrain = (bars, bench, options = {}) => {
       aiRet[t] = dayReturn(ind, t, d[t - 2], d[t - 1], o.cost);
       holdRet[t] = ind.c[t] / ind.c[t - 1] - 1;
     }
-    if (t < WARMUP) continue;
+    if (t < W) continue;
 
     // 2. Today's numbers and the learner's forecast.
-    const raw = featureVector(ind, t);
+    const raw = featureVector(ind, t, W);
     scaler.update(raw);
     z[t] = scaler.transform(raw);
     prob[t] = logit.predict(z[t]);
@@ -123,7 +129,7 @@ export const runBrain = (bars, bench, options = {}) => {
 
   const T = n - 1;
   const zT = z[T];
-  const rawT = featureVector(ind, T);
+  const rawT = featureVector(ind, T, W);
   return {
     ind, start, T, d, vote, prob, aiRet, holdRet,
     experts: experts.map((e, i) => ({

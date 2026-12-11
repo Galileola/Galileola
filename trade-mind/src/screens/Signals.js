@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity } from 'react-native';
-import { C, Card, Button, Badge, Pill, s } from '../ui';
+import { C, Card, Button, Badge, Pill, NewsTag, s } from '../ui';
 import { money, pct, day, fill } from '../lib/format';
 import { errorText } from '../lib/labels';
+import { AI_STOCKS, NEW_LISTINGS } from '../config';
+import { isWeb } from '../data/source';
 
 const latestDay = (results) => Math.max(...Object.values(results).map((r) => (r.analysis ? r.analysis.date : -Infinity)));
 
@@ -30,10 +32,14 @@ function StockCard({ symbol, result, t, months, onOpen }) {
     );
   }
   const a = result.analysis;
-  const { t: days, c } = a.prices;
+  const { c } = a.prices;
   const last = c.length - 1;
   const change = c[last] / c[last - 1] - 1;
-  const edge = a.backtest.ai.cagr - a.backtest.hold.cagr;
+  const bt = a.backtest;
+  // A record shorter than a year says little; don't headline it.
+  const edge = bt && bt.ai.years >= 1 ? bt.ai.cagr - bt.hold.cagr : null;
+  const nw = a.news;
+  const lean = nw && nw.level !== 'none' && nw.level !== 'neutral' ? nw.level : null;
   return (
     <TouchableOpacity role="button" aria-label={`${symbol} ${t.action[a.signal.action]}`} onPress={() => onOpen(symbol)}>
       <Card style={{ gap: 9 }}>
@@ -42,21 +48,37 @@ function StockCard({ symbol, result, t, months, onOpen }) {
             <Text style={s.h3}>{symbol}</Text>
             <Text style={s.small} numberOfLines={1}>{a.name}</Text>
           </View>
-          <Badge action={a.signal.action} t={t} />
+          <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+            {a.signal.by === 'news' ? <NewsTag t={t} /> : null}
+            <Badge action={a.signal.action} t={t} />
+          </View>
         </View>
         <View style={s.row}>
           <Text style={s.bodyStrong}>
             {money(a.signal.price, a.currency)}{'  '}
             <Text style={{ color: change >= 0 ? C.good : C.bad, fontSize: 14 }}>{pct(change, 2, true)}</Text>
           </Text>
-          <Text style={s.small}>{fill(t.vote, { n: Math.round(a.signal.vote * 100) })}</Text>
+          <Text style={s.small}>
+            {a.mode === 'new' ? fill(t.newListingShort, { n: a.history.days })
+              : a.mode === 'young' ? fill(t.youngShort, { n: a.history.days })
+              : fill(t.vote, { n: Math.round(a.signal.vote * 100) })}
+          </Text>
         </View>
         <View style={s.row}>
           <Text style={s.small}>{fill(a.signal.inMarket ? t.inSince : t.outSince, { date: day(a.signal.since, months) })}</Text>
-          <Text style={s.small}>
-            {t.vsHold}: <Text style={{ color: edge >= 0 ? C.good : C.bad, fontWeight: '700' }}>{fill(t.perYear, { v: pct(edge, 1, true) })}</Text>
-          </Text>
+          {edge !== null ? (
+            <Text style={s.small}>
+              {t.vsHold}: <Text style={{ color: edge >= 0 ? C.good : C.bad, fontWeight: '700' }}>{fill(t.perYear, { v: pct(edge, 1, true) })}</Text>
+            </Text>
+          ) : a.mode === 'new' ? (
+            <Text style={s.small}>{fill(t.sinceListing, { v: pct(c[last] / a.history.firstClose - 1, 0, true) })}</Text>
+          ) : null}
         </View>
+        {lean ? (
+          <Text style={[s.small, { color: /Bad/i.test(lean) || lean === 'bad' ? C.bad : C.good, fontWeight: '700' }]}>
+            {t.newsLean[lean]}{nw.pending ? ` · ${t.newsPendingShort}` : ''}
+          </Text>
+        ) : null}
         {a.live && a.live.open ? <Text style={s.note}>{fill(t.marketOpen, { price: money(a.live.price, a.currency) })}</Text> : null}
         {result.stale ? <Text style={s.note}>{fill(t.offline, { date: day(Math.floor(result.at / 86400000), months) })}</Text> : null}
       </Card>
@@ -83,6 +105,9 @@ export default function Signals({ lang, state, results, onOpen, onRefresh, refre
   };
 
   const missing = universe.filter((u) => !state.watchlist.includes(u.s));
+  // AI stocks not on the list yet (on the web, only those with published data).
+  const published = new Set(universe.map((u) => u.s));
+  const aiChoices = AI_STOCKS.filter((sym) => !state.watchlist.includes(sym) && (!isWeb || !universe.length || published.has(sym)));
   return (
     <View style={{ gap: 14 }}>
       <View style={{ gap: 6 }}>
@@ -118,6 +143,17 @@ export default function Signals({ lang, state, results, onOpen, onRefresh, refre
           </View>
         )}
       </Card>
+      {aiChoices.length > 0 && (
+        <Card>
+          <Text style={s.h3}>{t.aiTitle}</Text>
+          <Text style={s.small}>{t.aiNote}</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {aiChoices.map((sym) => (
+              <Pill key={sym} label={NEW_LISTINGS.includes(sym) ? `${sym} · ${t.newMark}` : sym} onPress={() => !busy && add(sym)} />
+            ))}
+          </View>
+        </Card>
+      )}
       <Text style={s.note}>{t.shortDisclaimer}</Text>
     </View>
   );

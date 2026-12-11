@@ -28,6 +28,16 @@ export default function Settings({ lang, state, update, onResetList }) {
       </Card>
 
       <Card>
+        <Text style={s.h3}>{t.newsSettingTitle}</Text>
+        {['adjust', 'show', 'off'].map((k) => (
+          <View key={k} style={{ gap: 4 }}>
+            <View style={{ flexDirection: 'row' }}><Pill label={t.newsModes[k][0]} active={(state.news || 'adjust') === k} onPress={() => update({ news: k })} /></View>
+            <Text style={s.small}>{t.newsModes[k][1]}</Text>
+          </View>
+        ))}
+      </Card>
+
+      <Card>
         <Text style={s.h3}>{t.accountTitle}</Text>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <TextInput value={account} onChangeText={setAccount} onBlur={saveAccount} onSubmitEditing={saveAccount}
@@ -77,7 +87,7 @@ export default function Settings({ lang, state, update, onResetList }) {
       </Card>
 
       <Button kind="ghost" label={t.resetList} onPress={onResetList} />
-      <Text style={[s.note, { textAlign: 'center', color: C.muted }]}>TRADE MIND 1.0</Text>
+      <Text style={[s.note, { textAlign: 'center', color: C.muted }]}>TRADE MIND 1.1</Text>
     </View>
   );
 }

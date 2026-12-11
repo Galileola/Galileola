@@ -1,7 +1,8 @@
 import React from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
-import { C, Card, Button, Badge, Eyebrow, Row, Compare, s } from '../ui';
+import { C, Card, Button, Badge, NewsTag, Eyebrow, Row, Compare, s } from '../ui';
 import Chart, { Legend } from '../components/Chart';
+import NewsCard from '../components/NewsCard';
 import { money, pct, num, times, day, fill } from '../lib/format';
 import { expertName, expertText, errorText } from '../lib/labels';
 
@@ -32,9 +33,12 @@ export default function Stock({ lang, state, result, symbol, onBack, onRemove })
   const days = pts.map((p) => p.day);
   const markers = [];
   pts.forEach((p, i) => { if (i && p.in !== pts[i - 1].in) markers.push({ i, type: p.in ? 'buy' : 'sell' }); });
-  const better = bt.ai.sharpe > bt.hold.sharpe;
+  const isNew = a.mode === 'new';
+  const better = bt && bt.ai.sharpe > bt.hold.sharpe;
+  const shortRecord = bt && bt.ai.years < 1;
   const topExperts = a.experts.filter((e) => e.weight >= 0.02).slice(0, 6);
-  const factors = a.learner.contributions.slice(0, 4);
+  const factors = a.learner ? a.learner.contributions.slice(0, 4) : [];
+  const h = a.history;
   const hi = (x, y, more = true) => (x === y ? null : (x > y) === more ? 'a' : 'b');
 
   return (
@@ -45,12 +49,23 @@ export default function Stock({ lang, state, result, symbol, onBack, onRemove })
         <Text style={s.small}>{a.name}{a.exchange ? ` · ${a.exchange}` : ''}</Text>
       </View>
 
+      {isNew || a.mode === 'young' ? (
+        <Card style={{ borderColor: '#6B5A35' }}>
+          <Eyebrow>{(isNew ? t.newTitle : t.youngTitle).toUpperCase()}</Eyebrow>
+          <Text style={s.body}>{fill(isNew ? t.newText : t.youngText, { date: day(h.listed, M), n: h.days, need: h.need })}</Text>
+        </Card>
+      ) : null}
+
       <Card>
         <View style={s.row}>
-          <Badge action={sig.action} t={t} big />
-          <Text style={s.small}>{fill(t.vote, { n: Math.round(sig.vote * 100) })}</Text>
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+            <Badge action={sig.action} t={t} big />
+            {sig.by === 'news' ? <NewsTag t={t} /> : null}
+          </View>
+          {Number.isFinite(sig.vote) ? <Text style={s.small}>{fill(t.vote, { n: Math.round(sig.vote * 100) })}</Text> : null}
         </View>
-        <Text style={s.bodyStrong}>{t.actionHelp[sig.action]}</Text>
+        <Text style={s.bodyStrong}>{sig.by === 'news' ? t.newsActionHelp[sig.action] : isNew ? t.newActionHelp[sig.action] : t.actionHelp[sig.action]}</Text>
+        {sig.by === 'news' ? <Text style={s.small}>{fill(t.newsChangedShort, { tech: t.action[sig.techAction] })}</Text> : null}
         <Row label={t.lastClose + ` (${day(a.date, M)})`} value={money(sig.price, cur)} strong />
         {a.live && a.live.open ? <Row label={t.livePrice} value={money(a.live.price, cur)} /> : null}
         <Text style={s.small}>{fill(sig.inMarket ? t.inSince : t.outSince, { date: day(sig.since, M) })}</Text>
@@ -73,8 +88,8 @@ export default function Stock({ lang, state, result, symbol, onBack, onRemove })
       </Card>
 
       <Card>
-        <Text style={s.h3}>{t.chartPrice}</Text>
-        <Legend items={[{ label: t.inMarket, shade: true }]} />
+        <Text style={s.h3}>{isNew ? t.chartPriceNew : t.chartPrice}</Text>
+        <Legend items={[{ label: isNew ? t.ruleIn : t.inMarket, shade: true }]} />
         <Chart
           days={days}
           series={[{ key: 'price', label: a.symbol, color: C.price, values: pts.map((p) => p.price) }]}
@@ -83,11 +98,14 @@ export default function Stock({ lang, state, result, symbol, onBack, onRemove })
           log
           formatY={(v, axis) => money(v, cur, axis ? 0 : 2)}
           formatX={(d) => day(d, M)}
-          tip={(i) => (pts[i].in ? t.inMarket : t.outMarket)}
+          tip={(i) => (isNew ? (pts[i].in ? t.ruleIn : t.ruleOut) : pts[i].in ? t.inMarket : t.outMarket)}
         />
-        <Text style={s.note}>{t.chartPriceNote}</Text>
+        <Text style={s.note}>{isNew ? t.chartPriceNoteNew : t.chartPriceNote}</Text>
       </Card>
 
+      <NewsCard a={a} t={t} months={M} />
+
+      {bt && (<>
       <Card>
         <Text style={s.h3}>{t.chartGrowth}</Text>
         <Legend items={[{ label: t.seriesAi, color: C.ai }, { label: t.seriesHold, color: C.hold }]} />
@@ -120,8 +138,8 @@ export default function Stock({ lang, state, result, symbol, onBack, onRemove })
             [t.rowWins, pct(bt.trades.winRate, 0), '—', null],
           ]}
         />
-        <View style={[s.infoBox, !better && { backgroundColor: '#3A2A2F' }]}>
-          <Text style={s.bodyStrong}>{better ? t.verdictBetter : t.verdictWorse}</Text>
+        <View style={[s.infoBox, !better && !shortRecord && { backgroundColor: '#3A2A2F' }]}>
+          <Text style={s.bodyStrong}>{shortRecord ? t.verdictShort : better ? t.verdictBetter : t.verdictWorse}</Text>
         </View>
       </Card>
 
@@ -156,9 +174,10 @@ export default function Stock({ lang, state, result, symbol, onBack, onRemove })
         ))}
         <Text style={s.note}>{fill(t.mlAccuracy, { acc: pct(a.learner.accuracy, 1), base: pct(a.learner.baseRate, 1) })}</Text>
       </Card>
+      </>)}
 
       <Card>
-        <Text style={s.h3}>{t.recentTitle}</Text>
+        <Text style={s.h3}>{isNew ? t.recentTitleNew : t.recentTitle}</Text>
         {!a.recent.length && <Text style={s.small}>{t.recentNone}</Text>}
         {a.recent.slice(0, 10).map((r) => (
           <View key={r.day} style={s.row}>

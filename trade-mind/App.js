@@ -5,7 +5,8 @@ import CONTENT, { LANG_ORDER } from './src/content';
 import { C, Pill } from './src/ui';
 import { BENCHMARK, DEFAULT_WATCHLIST } from './src/config';
 import { analyze } from './src/engine/index.js';
-import { loadBars, forgetBars, cleanSymbol, isWeb, webUniverse } from './src/data/source';
+import { applyNews } from './src/news/layer.js';
+import { loadBars, loadNews, forgetBars, forgetNews, cleanSymbol, isWeb, webUniverse } from './src/data/source';
 import { loadState, saveState, freshState, recordSignal } from './src/lib/store';
 import Signals from './src/screens/Signals';
 import Stock from './src/screens/Stock';
@@ -28,6 +29,7 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [universe, setUniverse] = useState([]);
   const bars = useRef({});
+  const news = useRef({});
   const bench = useRef(null);
   const scroll = useRef(null);
   const busy = useRef(false);
@@ -38,11 +40,26 @@ export default function App() {
     setState(next);
   }, []);
 
-  // Runs the AI on one stock from its saved prices.
+  // Runs the AI on one stock from its saved prices, then lets the news layer
+  // look at the latest headlines.
   const compute = (sym, entry, st) => {
-    const a = analyze(entry.bars, sym === BENCHMARK ? null : bench.current && bench.current.bars, optionsOf(st));
+    let a = analyze(entry.bars, sym === BENCHMARK ? null : bench.current && bench.current.bars, optionsOf(st));
     if (a.error) return { status: 'error', code: a.error, have: a.have, need: a.need };
+    const n = news.current[sym];
+    if (n) a = applyNews(a, n.items, { mode: st.news || 'adjust' });
     return { status: 'ok', analysis: a, at: entry.at, stale: !!entry.stale };
+  };
+  // Fetches headlines for the list (after the prices, so signals show first).
+  const loadAllNews = async (syms, force) => {
+    if ((stateRef.current.news || 'adjust') === 'off') return;
+    for (const sym of syms) {
+      const entry = bars.current[sym];
+      if (!entry) continue;
+      try { news.current[sym] = await loadNews(sym, entry.bars.name, { force }); } catch (e) { continue; }
+      if (!bars.current[sym]) continue;
+      show(sym, compute(sym, bars.current[sym], stateRef.current));
+      await tick();
+    }
   };
   const show = (sym, res) => {
     setResults((r) => ({ ...r, [sym]: res }));
@@ -66,6 +83,7 @@ export default function App() {
       }
       await tick();
     }
+    await loadAllNews(stateRef.current.watchlist, force);
     setRefreshing(false);
     busy.current = false;
   }, []);
@@ -78,7 +96,7 @@ export default function App() {
   useEffect(() => { if (ready) loadAll(false); }, [ready, loadAll]);
 
   // Settings that change the AI's maths: re-run it on the prices already loaded.
-  const settingsKey = `${state.style}|${state.cost}|${state.account}|${state.riskPct}`;
+  const settingsKey = `${state.style}|${state.cost}|${state.account}|${state.riskPct}|${state.news}`;
   const firstKey = useRef(null);
   useEffect(() => {
     if (!ready) return;
@@ -92,6 +110,9 @@ export default function App() {
         if (!live) return;
         show(sym, compute(sym, entry, stateRef.current));
       }
+      // Turning the news back on: fetch any headlines not loaded yet.
+      const missing = stateRef.current.watchlist.filter((sym) => !news.current[sym]);
+      if (live && missing.length) loadAllNews(missing, false);
     })();
     return () => { live = false; };
   }, [settingsKey, ready]);
@@ -106,6 +127,7 @@ export default function App() {
       bars.current[sym] = entry;
       commit((p) => ({ ...p, watchlist: [...p.watchlist, sym] }));
       show(sym, res);
+      loadAllNews([sym], true);
       return { ok: true };
     } catch (e) {
       return { ok: false, code: e.code === 'web-missing' ? 'web-missing' : 'not-found' };
@@ -116,6 +138,8 @@ export default function App() {
     commit((p) => ({ ...p, watchlist: p.watchlist.filter((x) => x !== sym) }));
     setResults((r) => { const n = { ...r }; delete n[sym]; return n; });
     delete bars.current[sym];
+    delete news.current[sym];
+    forgetNews(sym);
     if (sym !== BENCHMARK) forgetBars(sym);
     setOpen(null);
   };
