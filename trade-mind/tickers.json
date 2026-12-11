@@ -1,0 +1,10 @@
+{
+  "note": "Tickers published for the web version (docs/trade/data). Edit this list and the daily GitHub Action picks it up. The phone app can load any ticker without it.",
+  "symbols": [
+    "SPY", "QQQ", "DIA", "IWM", "GLD", "TLT",
+    "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "AMD", "NFLX",
+    "JPM", "V", "BAC", "BRK-B", "UNH", "LLY", "JNJ", "PG", "KO", "PEP",
+    "WMT", "COST", "HD", "XOM", "CVX", "DIS", "NKE", "INTC", "ORCL", "CRM", "ADBE", "PLTR",
+    "LHV1T.TL", "TKM1T.TL", "TAL1T.TL", "TSM1T.TL", "HAE1T.TL", "MRK1T.TL", "CPA1T.TL", "SFG1T.TL", "TVE1T.TL", "ARC1T.TL"
+  ]
+}

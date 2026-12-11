@@ -39,8 +39,9 @@ const head = [
 ].join('\n    ');
 html = html.replace(/<meta name="viewport"[^>]*>/, '').replace('</head>', () => `    ${head}\n  </head>`);
 
-fs.rmSync(out, { recursive: true, force: true });
+// Replace only this app's own files: docs/trade/ (TRADE MIND) lives here too.
 fs.mkdirSync(out, { recursive: true });
+for (const f of ['index.html', '.nojekyll', ...fs.readdirSync(web)]) fs.rmSync(path.join(out, f), { force: true });
 fs.writeFileSync(path.join(out, 'index.html'), html);
 for (const f of fs.readdirSync(web)) fs.copyFileSync(path.join(web, f), path.join(out, f));
 fs.writeFileSync(path.join(out, '.nojekyll'), '');

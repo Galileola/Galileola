@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "TRADE MIND",
+    "slug": "trade-mind",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#0E1726"
+      }
+    },
+    "web": {
+      "name": "TRADE MIND",
+      "favicon": "./web/favicon.png"
+    },
+    "plugins": [
+      "expo-status-bar"
+    ],
+    "icon": "./assets/icon.png"
+  }
+}

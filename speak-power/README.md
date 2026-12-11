@@ -35,7 +35,7 @@ For voice answers, use the keyboard's own microphone. Read-aloud uses `expo-spee
 
 ## Publish on GitHub Pages
 
-`npm run build:pages` builds the web version into `docs/` at the repository root. The output is one self-contained page, plus the icon and manifest that let a phone install it.
+`npm run build:pages` builds the web version into `docs/` at the repository root. The output is one self-contained page, plus the icon and manifest that let a phone install it. It replaces only its own files: `docs/trade/` holds the TRADE MIND web app and is left alone.
 
 To switch Pages on (one time only): in the repository on GitHub, open **Settings → Pages**, set **Source** to **Deploy from a branch**, choose the branch and the **/docs** folder, and click **Save**. The site appears at `https://<owner>.github.io/<repo>/` within a few minutes. After you change the app, run `npm run build:pages` again and push.
 
