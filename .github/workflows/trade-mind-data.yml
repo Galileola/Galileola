@@ -1,10 +1,14 @@
-# Refreshes the daily prices that the TRADE MIND web version reads
-# (docs/trade/data). Runs on weekdays after the US close, and on demand from
-# the Actions tab. Needs no secrets: prices come from Yahoo Finance.
-name: TRADE MIND daily prices
+# Refreshes the files the TRADE MIND web version reads: daily prices
+# (docs/trade/data) and headlines (docs/trade/news). Runs every weekday before
+# the US open (headlines only) and after the US close (prices and headlines),
+# and on demand from the Actions tab. Prices and headlines come from Yahoo
+# Finance. Optional: with an ANTHROPIC_API_KEY repository secret, Claude rates
+# the new headlines; without it the built-in word list does.
+name: TRADE MIND daily prices and news
 
 on:
   schedule:
+    - cron: '7 12 * * 1-5'
     - cron: '37 22 * * 1-5'
   workflow_dispatch:
 
@@ -18,22 +22,35 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    env:
+      MORNING: ${{ github.event.schedule == '7 12 * * 1-5' }}
+      HAS_CLAUDE_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Download prices
+        if: env.MORNING != 'true'
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON trade-mind/scripts/fetch-data.mjs
-      - name: Commit the new prices
+      - name: Install the Claude SDK
+        if: env.HAS_CLAUDE_KEY == 'true'
+        run: npm ci --prefix trade-mind/scripts --no-audit --no-fund
+      - name: Download and score headlines
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          NEWS_MAX: ${{ vars.NEWS_MAX }}
+          NEWS_MODEL: ${{ vars.NEWS_MODEL }}
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON trade-mind/scripts/fetch-news.mjs
+      - name: Commit the new files
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/trade/data
+          git add docs/trade/data docs/trade/news
           if git diff --cached --quiet; then
-            echo "No new prices."
+            echo "Nothing new."
             exit 0
           fi
-          git commit -m "Update TRADE MIND prices"
+          git commit -m "Update TRADE MIND prices and news"
           git push
