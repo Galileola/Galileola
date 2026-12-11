@@ -1,0 +1,39 @@
+# Refreshes the daily prices that the TRADE MIND web version reads
+# (docs/trade/data). Runs on weekdays after the US close, and on demand from
+# the Actions tab. Needs no secrets: prices come from Yahoo Finance.
+name: TRADE MIND daily prices
+
+on:
+  schedule:
+    - cron: '37 22 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: trade-mind-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download prices
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON trade-mind/scripts/fetch-data.mjs
+      - name: Commit the new prices
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/trade/data
+          if git diff --cached --quiet; then
+            echo "No new prices."
+            exit 0
+          fi
+          git commit -m "Update TRADE MIND prices"
+          git push
