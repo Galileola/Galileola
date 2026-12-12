@@ -2,8 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput } from 'react-native';
 import { C, Card, Button, Pill, Badge, s } from '../ui';
 import CONTENT, { LANG_ORDER } from '../content';
+import BrokerSettings from '../components/BrokerSettings';
 
-export default function Settings({ lang, state, update, onResetList }) {
+export default function Settings({ lang, state, update, onResetList, broker }) {
   const t = lang.ui;
   const [account, setAccount] = useState(String(state.account));
   useEffect(() => setAccount(String(state.account)), [state.account]);
@@ -16,6 +17,8 @@ export default function Settings({ lang, state, update, onResetList }) {
   return (
     <View style={{ gap: 14 }}>
       <Text style={s.heading}>{t.settingsTitle}</Text>
+
+      <BrokerSettings broker={broker} t={t} />
 
       <Card>
         <Text style={s.h3}>{t.styleTitle}</Text>
@@ -87,7 +90,7 @@ export default function Settings({ lang, state, update, onResetList }) {
       </Card>
 
       <Button kind="ghost" label={t.resetList} onPress={onResetList} />
-      <Text style={[s.note, { textAlign: 'center', color: C.muted }]}>TRADE MIND 1.1</Text>
+      <Text style={[s.note, { textAlign: 'center', color: C.muted }]}>TRADE MIND 1.2</Text>
     </View>
   );
 }

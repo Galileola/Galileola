@@ -3,10 +3,11 @@ import { View, Text, TouchableOpacity } from 'react-native';
 import { C, Card, Button, Badge, NewsTag, Eyebrow, Row, Compare, s } from '../ui';
 import Chart, { Legend } from '../components/Chart';
 import NewsCard from '../components/NewsCard';
+import BrokerCard from '../components/BrokerCard';
 import { money, pct, num, times, day, fill } from '../lib/format';
 import { expertName, expertText, errorText } from '../lib/labels';
 
-export default function Stock({ lang, state, result, symbol, onBack, onRemove }) {
+export default function Stock({ lang, state, result, symbol, onBack, onRemove, broker, onOpenSettings }) {
   const t = lang.ui;
   const M = lang.months;
   const back = (
@@ -86,6 +87,8 @@ export default function Stock({ lang, state, result, symbol, onBack, onRemove })
           </>
         ) : <Text style={s.body}>{t.planWait}</Text>}
       </Card>
+
+      <BrokerCard key={a.symbol} broker={broker} a={a} state={state} t={t} onOpenSettings={onOpenSettings} />
 
       <Card>
         <Text style={s.h3}>{isNew ? t.chartPriceNew : t.chartPrice}</Text>

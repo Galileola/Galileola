@@ -1,14 +1,40 @@
 import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity } from 'react-native';
-import { C, Card, Button, Badge, Pill, NewsTag, s } from '../ui';
+import { C, Card, Button, Badge, Pill, NewsTag, EnvTag, Row, Eyebrow, s } from '../ui';
 import { money, pct, day, fill } from '../lib/format';
-import { errorText } from '../lib/labels';
+import { errorText, brokerErrorText } from '../lib/labels';
 import { AI_STOCKS, NEW_LISTINGS } from '../config';
 import { isWeb } from '../data/source';
+import { positionOf, qtyText } from '../broker/match';
+
+// The connected Trading 212 account at a glance.
+function AccountStrip({ broker, t }) {
+  const T = t.broker;
+  const sum = broker.summary;
+  if (!broker.supported || broker.status === 'off') return null;
+  const pl = sum && sum.investments ? sum.investments.unrealizedProfitLoss : NaN;
+  return (
+    <Card style={{ gap: 7 }}>
+      <View style={s.row}>
+        <Eyebrow>{T.title.toUpperCase()}</Eyebrow>
+        <EnvTag env={broker.env} t={t} />
+      </View>
+      {sum ? (
+        <>
+          <Row label={T.total} value={money(sum.totalValue, sum.currency)} strong />
+          <Row label={T.cash} value={money(sum.cash.availableToTrade, sum.currency)} />
+          {Number.isFinite(pl) ? <Row label={T.pl} value={(pl >= 0 ? '▲ +' : '▼ ') + money(pl, sum.currency)} /> : null}
+          <Text style={s.note}>{fill(T.positionsN, { n: broker.positions.length })}</Text>
+        </>
+      ) : null}
+      {broker.error ? <Text style={[s.small, { color: C.bad }]}>{brokerErrorText(t, broker.error)}</Text> : null}
+    </Card>
+  );
+}
 
 const latestDay = (results) => Math.max(...Object.values(results).map((r) => (r.analysis ? r.analysis.date : -Infinity)));
 
-function StockCard({ symbol, result, t, months, onOpen }) {
+function StockCard({ symbol, result, t, months, onOpen, owned }) {
   if (!result || result.status === 'loading') {
     return (
       <Card style={{ gap: 6 }}>
@@ -53,6 +79,7 @@ function StockCard({ symbol, result, t, months, onOpen }) {
             <Badge action={a.signal.action} t={t} />
           </View>
         </View>
+        {owned ? <Text style={[s.small, { color: C.gold, fontWeight: '700' }]}>{fill(t.broker.youOwn, { q: qtyText(owned) })}</Text> : null}
         <View style={s.row}>
           <Text style={s.bodyStrong}>
             {money(a.signal.price, a.currency)}{'  '}
@@ -86,12 +113,20 @@ function StockCard({ symbol, result, t, months, onOpen }) {
   );
 }
 
-export default function Signals({ lang, state, results, onOpen, onRefresh, refreshing, onAdd, universe }) {
+export default function Signals({ lang, state, results, onOpen, onRefresh, refreshing, onAdd, universe, broker }) {
   const t = lang.ui;
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const asOf = latestDay(results);
+  // Shares owned in the connected account, by the app's ticker.
+  const ownedOf = (sym) => {
+    if (!broker || broker.status === 'off' || !broker.index) return 0;
+    const r = results[sym];
+    const inst = broker.matchFor(sym, r && r.analysis ? r.analysis.currency : '');
+    const p = inst && positionOf(broker.positions, inst.ticker);
+    return p ? Number(p.quantity) : 0;
+  };
 
   const add = async (raw) => {
     const sym = (raw ?? text).trim().toUpperCase();
@@ -119,9 +154,10 @@ export default function Signals({ lang, state, results, onOpen, onRefresh, refre
         <Button small kind="secondary" label={refreshing ? t.updating : '↻ ' + t.refresh} onPress={onRefresh} disabled={refreshing} />
       </View>
 
+      <AccountStrip broker={broker} t={t} />
       {!state.watchlist.length && <Text style={s.body}>{t.emptyList}</Text>}
       {state.watchlist.map((sym) => (
-        <StockCard key={sym} symbol={sym} result={results[sym]} t={t} months={lang.months} onOpen={onOpen} />
+        <StockCard key={sym} symbol={sym} result={results[sym]} t={t} months={lang.months} onOpen={onOpen} owned={ownedOf(sym)} />
       ))}
 
       <Card>

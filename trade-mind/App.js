@@ -7,7 +7,8 @@ import { BENCHMARK, DEFAULT_WATCHLIST } from './src/config';
 import { analyze } from './src/engine/index.js';
 import { applyNews } from './src/news/layer.js';
 import { loadBars, loadNews, forgetBars, forgetNews, cleanSymbol, isWeb, webUniverse } from './src/data/source';
-import { loadState, saveState, freshState, recordSignal } from './src/lib/store';
+import { loadState, saveState, freshState, recordSignal, logOrder } from './src/lib/store';
+import { useBroker } from './src/broker/useBroker';
 import Signals from './src/screens/Signals';
 import Stock from './src/screens/Stock';
 import Lab from './src/screens/Lab';
@@ -26,6 +27,8 @@ export default function App() {
   const [tab, setTab] = useState('signals');
   const [open, setOpen] = useState(null);
   const [results, setResults] = useState({});
+  const resultsRef = useRef(results);
+  resultsRef.current = results;
   const [refreshing, setRefreshing] = useState(false);
   const [universe, setUniverse] = useState([]);
   const bars = useRef({});
@@ -39,6 +42,11 @@ export default function App() {
     stateRef.current = next;
     setState(next);
   }, []);
+
+  // Trading 212 (phone app only). Orders sent are logged on the device.
+  const onLog = useCallback((entry) => commit((p) => ({ ...p, orders: logOrder(p.orders, entry) })), [commit]);
+  const broker = useBroker({ onLog });
+  const currencies = () => Object.values(resultsRef.current).filter((r) => r.status === 'ok').map((r) => r.analysis.currency);
 
   // Runs the AI on one stock from its saved prices, then lets the news layer
   // look at the latest headlines.
@@ -94,6 +102,16 @@ export default function App() {
   }, []);
   useEffect(() => { if (ready) saveState(state); }, [state, ready]);
   useEffect(() => { if (ready) loadAll(false); }, [ready, loadAll]);
+  // Once prices are in (or right after connecting), read the account and the
+  // currency rates needed to size orders.
+  const curKey = [...new Set(currencies())].sort().join(',');
+  useEffect(() => {
+    if (broker.status === 'on' && !refreshing) broker.refresh({ currencies: currencies() });
+  }, [broker.status, refreshing, curKey]);
+  const refreshAll = () => {
+    loadAll(true);
+    if (broker.status !== 'off') broker.refresh({ force: true, currencies: currencies() });
+  };
 
   // Settings that change the AI's maths: re-run it on the prices already loaded.
   const settingsKey = `${state.style}|${state.cost}|${state.account}|${state.riskPct}|${state.news}`;
@@ -150,7 +168,7 @@ export default function App() {
 
   const lang = CONTENT[state.lang] || CONTENT.en;
   const t = lang.ui;
-  const shared = { lang, state, results };
+  const shared = { lang, state, results, broker };
 
   return (
     <SafeAreaProvider>
@@ -171,10 +189,10 @@ export default function App() {
 
           <ScrollView ref={scroll} contentContainerStyle={st.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
             {tab === 'signals' && !open && (
-              <Signals {...shared} onOpen={openStock} onRefresh={() => loadAll(true)} refreshing={refreshing} onAdd={addStock} universe={universe} />
+              <Signals {...shared} onOpen={openStock} onRefresh={refreshAll} refreshing={refreshing} onAdd={addStock} universe={universe} />
             )}
             {tab === 'signals' && open && (
-              <Stock {...shared} symbol={open} result={results[open]} onBack={() => { setOpen(null); scrollTop(); }} onRemove={removeStock} />
+              <Stock {...shared} symbol={open} result={results[open]} onBack={() => { setOpen(null); scrollTop(); }} onRemove={removeStock} onOpenSettings={() => go('settings')} />
             )}
             {tab === 'lab' && <Lab {...shared} onOpen={openStock} />}
             {tab === 'record' && <Record {...shared} onClear={() => commit({ journal: [] })} />}

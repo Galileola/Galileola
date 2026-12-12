@@ -50,6 +50,16 @@ export const NewsTag = ({ t }) => (
   </View>
 );
 
+// Which Trading 212 account: always spelled out, never colour alone.
+export const EnvTag = ({ env, t }) => {
+  const live = env === 'live';
+  return (
+    <View style={[s.badge, { backgroundColor: live ? '#4A2228' : '#1F3442', borderWidth: 1, borderColor: live ? '#F2998F' : '#5FA8D3' }]}>
+      <Text style={[s.badgeText, { color: live ? '#FFD2CC' : '#CFE8F7', fontSize: 11 }]}>{live ? '● ' : '○ '}{t.broker.envTag[live ? 'live' : 'demo']}</Text>
+    </View>
+  );
+};
+
 // Headline score as shapes and a sign, never colour alone: ▼▼ −2 … ▲▲ +2.
 export const ScoreMark = ({ score }) => {
   const v = Math.round(score || 0);

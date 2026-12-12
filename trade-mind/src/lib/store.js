@@ -18,7 +18,11 @@ export const freshState = () => ({
   v: 1, lang: guessLang(), style: 'patient', account: 10000, riskPct: 1, cost: 0.1,
   news: 'adjust',
   watchlist: [...DEFAULT_WATCHLIST], journal: [],
+  orders: [],
 });
+
+// Orders sent to Trading 212 from this device, newest first (no keys here).
+export const logOrder = (orders, entry) => [entry, ...(orders || [])].slice(0, 100);
 
 export async function loadState() {
   try {

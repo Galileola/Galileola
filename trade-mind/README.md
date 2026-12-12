@@ -2,7 +2,7 @@
 
 An AI that learns to trade, for iOS, Android and the web, built with Expo (React Native). It studies each stock's price history, gives a daily **BUY / SELL / HOLD / WAIT** signal, and shows its own out-of-sample record next to simply buying and holding. The interface is in English, Russian and Estonian.
 
-**Signals only.** The app never places trades. You decide, and you place orders in your own broker.
+**You decide every trade.** On its own the app only gives signals. In the phone app you can connect a **Trading 212** account (see *Connect Trading 212*). It then shows your cash and shares, sizes orders from your real cash, and sends an order only after you review and confirm that exact order. It never trades by itself.
 
 ## How the AI learns
 
@@ -89,12 +89,42 @@ Browsers aren't allowed to read Yahoo directly, so the web version uses price fi
 - GitHub pauses scheduled workflows in a repository with no activity for 60 days. Re-enable it from the Actions tab.
 - To change which tickers the web version offers, edit `tickers.json`.
 
+## Connect Trading 212 (phone app only)
+
+Trading 212's Public API (v0, still in beta) lets the phone app read your account and send orders you confirm. It works with **Invest** and **Stocks ISA** accounts only.
+
+**Start with the Practice account.** Settings → Trading 212 offers *Practice account (play money)* and *Real-money account*. Real money needs an extra "I understand" tick. After that, every screen shows **● REAL MONEY** and the send button says **Send REAL order**.
+
+1. In Trading 212, switch to the account you want to connect, then go to **Settings → API** and create an API key.
+2. Allow the permissions: *account*, *portfolio*, *metadata*, *orders read* and *orders execute*. Leave *orders execute* off if you only want to look.
+3. In TRADE MIND on the phone: **Settings → Trading 212**. Paste the API key and the API secret (Trading 212 shows the secret only once) and tap **Check and connect**. The app reads the account once to check the key before saving it.
+
+What it does once connected:
+
+- **Signals:** account value, cash to trade and profit/loss on top; "You own N" on stocks you hold.
+- **Stock page:** your shares, average price, value and profit/loss; waiting orders with **Cancel**; **Buy…** and **Sell…**. If you own shares without a stop-loss, it offers **Set a stop-loss…** at the AI's stop price.
+- **Order size:** Buy suggests a size from your *real* account value and cash, with the same rule as the plan (your risk per trade between price and stop, at most 25% of the account, never more than your cash). Prices in another currency are converted at the current rate (for example a USD stock in a EUR account).
+- **Two steps for every order:** fill in, then a review that spells out the order ("BUY 5 shares of NVIDIA (NVDA_US_EQ) at the market price, about $627.85 (≈ €577.62)") and the account it goes to. Only the **Send** button on the review sends anything. Buys are market orders; stop-losses are stop orders that stay until you cancel them.
+- **Record:** a list of the orders sent from this phone and the status Trading 212 gave.
+
+Safety, and what to know:
+
+- **The key stays on the phone.** The key and secret are kept in the phone's secure storage (iOS Keychain / Android Keystore, this device only) and sent only to `trading212.com`. **Disconnect** deletes them from the phone. You can also delete the key in Trading 212 at any time. The web version never asks for keys, because a browser has no safe place to keep them.
+- **No automatic retries.** Trading 212's order endpoints aren't idempotent: sending the same request twice can create two orders. If an order gets no answer (timeout or network drop), the app says it *may or may not* have been placed. It then blocks every new order until you tap **Check now** and the account has been read again.
+- **Market orders can fill at a different price** than shown, and wait for the next open when the market is closed. A stop becomes a market order when the price reaches it, so in a fast fall it can fill below the stop.
+- **Which stocks:** US tickers match Trading 212's `…_US_EQ` instruments. Other exchanges need exactly one instrument with the same short name and currency. Anything else, including Tallinn (`.TL`) stocks, gets no order buttons.
+- **Rate limits:** Trading 212 limits how often the app can ask (for example the account summary once every 5 seconds and the instrument list once every 50 seconds). The app spaces its requests and waits when told to slow down.
+- **Account currency only.** Trading 212 places API orders in the account's main currency; multi-currency isn't supported.
+
+`npm run test:broker` runs the unit tests for the Trading 212 client and the matching and sizing rules. They use a fake connection and no account.
+
 ## Settings
 
 - **AI style:** Patient, Balanced or Active (see the table above).
-- **Account size and risk per trade:** used only to suggest a position size. The stop-loss sits two average daily ranges (2 × ATR) below the close. Shares are sized so that being stopped out loses your chosen risk (0.5–2%), and one position is capped at 25% of the account.
+- **Account size and risk per trade:** used to suggest a position size (with Trading 212 connected, the real account value replaces the account size). The stop-loss sits two average daily ranges (2 × ATR) below the close. Shares are sized so that being stopped out loses your chosen risk (0.5–2%), and one position is capped at 25% of the account.
 - **Trading cost:** 0%, 0.1% or 0.25% per buy or sell. Applied to every backtest.
 - **News:** Adjust signals, Show only, or Off (see *Daily news*).
+- **Trading 212:** connect or disconnect (phone app only).
 
 Settings, your list and the **live record** are saved on the device. The live record holds each stock's first signal and every new BUY and SELL, each checked 5 trading days later, with news-driven calls marked and scored separately.
 
@@ -104,10 +134,11 @@ Settings, your list and the **live record** are saved on the device. The live re
 - `src/engine/`: the AI. `indicators.js` (moving averages, RSI, MACD, ATR…), `features.js` (19 inputs, scaled online), `model.js` (online logistic regression), `experts.js` (the trading rules), `brain.js` (the day-by-day learning loop), `backtest.js` (returns, drawdowns, trades), `index.js` (the signal, position plan and everything the screens show)
 - `src/data/`: Yahoo Finance reader (split- and dividend-adjusted), compact storage format, price and headline sources with offline copies
 - `src/news/`: `words.js` (the word-list headline reader), `yahoo.js` (headline feed, merging), `layer.js` (news score and how it changes a signal)
-- `src/screens/`: Signals, Stock (detail), AI Lab, Record, Settings; `src/components/`: charts and the News section
+- `src/broker/`: the Trading 212 connection. `t212.js` (API client: Basic auth, request spacing, error codes, never retries orders), `match.js` (ticker matching, currency conversion, order sizing), `keys.js` (secure storage of the key), `useBroker.js` (account state and sending confirmed orders)
+- `src/screens/`: Signals, Stock (detail), AI Lab, Record, Settings; `src/components/`: charts, the News section, `BrokerSettings.js` (connect) and `BrokerCard.js` (the order form with its review step)
 - `src/content/{en,ru,et}.js`: all interface text, with identical structure in each language
-- `scripts/`: `evaluate.mjs` (the honest scorecard), `fetch-data.mjs` (web price files), `fetch-news.mjs` (web headline files), `claude-news.mjs` (optional Claude ratings; its own `package.json` holds the Anthropic SDK for the daily job), `build-pages.mjs` (GitHub Pages)
+- `scripts/`: `evaluate.mjs` (the honest scorecard), `fetch-data.mjs` (web price files), `fetch-news.mjs` (web headline files), `claude-news.mjs` (optional Claude ratings; its own `package.json` holds the Anthropic SDK for the daily job), `build-pages.mjs` (GitHub Pages), `test-broker.mjs` (Trading 212 unit tests)
 
 ## Please read
 
-This app is for learning and research. It is not financial advice and not a recommendation to buy or sell anything. Prices come from Yahoo Finance's unofficial endpoint, for personal use, and may be delayed or wrong. Past results, including the AI's backtests, don't guarantee future results. Only trade money you can afford to lose.
+This app is for learning and research. It is not financial advice and not a recommendation to buy or sell anything. Prices come from Yahoo Finance's unofficial endpoint, for personal use, and may be delayed or wrong. Past results, including the AI's backtests, don't guarantee future results. Orders you confirm on a real-money Trading 212 account are real trades. Only trade money you can afford to lose.

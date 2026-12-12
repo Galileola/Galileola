@@ -28,3 +28,12 @@ export const errorText = (t, symbol, res) => {
   if (res.code === 'web-missing') return fill(t.webMissing, { s: symbol }).replace(/[:：]\s*$/, '.');
   return t.loadFailed;
 };
+
+// Message for a Trading 212 error ({ code, message, scope, retryAt }).
+export const brokerErrorText = (t, e) => {
+  const E = t.broker.errors;
+  if (!e) return '';
+  const text = E[e.code] || E.unknown;
+  const n = e.retryAt ? Math.max(1, Math.ceil((e.retryAt - Date.now()) / 1000)) : 5;
+  return fill(text, { scope: e.scope || '', n, msg: e.message || e.code || '' });
+};
