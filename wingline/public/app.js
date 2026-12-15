@@ -1,7 +1,7 @@
 (() => {
   const $app = document.getElementById('app');
-  const S = { token: null, user: null, cfg: null, mode: 'openers', lang: window.pickLang() };
-  try { S.token = localStorage.getItem('wl_token'); } catch (e) { /* storage blocked */ }
+  // The session is an httpOnly cookie the page cannot read: S.user says whether we are signed in.
+  const S = { user: null, checked: false, cfg: null, mode: 'openers', lang: window.pickLang() };
 
   // ---------- helpers ----------
   const has = (k) => Boolean((window.I18N[S.lang] && window.I18N[S.lang][k]) || window.I18N.en[k]);
@@ -36,18 +36,33 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
   }
+  // x-wingline marks requests from this page; the server refuses changing requests without it (CSRF).
+  const HEADERS = { 'content-type': 'application/json', 'x-wingline': '1' };
   async function api(method, path, body) {
     let r;
     try {
-      r = await fetch('/api' + path, {
-        method, headers: { 'content-type': 'application/json', ...(S.token ? { authorization: 'Bearer ' + S.token } : {}) },
-        body: body ? JSON.stringify(body) : undefined,
-      });
+      r = await fetch('/api' + path, { method, headers: HEADERS, body: body ? JSON.stringify(body) : undefined });
     } catch (e) { throw new Error(T('e_network')); }
     const j = await r.json().catch(() => ({}));
-    if (r.status === 401 && S.token) { signOut(false); throw new Error(T('e_not_signed_in')); }
-    if (!r.ok) throw new Error(j.code && has('e_' + j.code) ? T('e_' + j.code) : j.error || T('e_server'));
+    if (r.status === 401 && S.user) { signOut(false); throw new Error(T('e_not_signed_in')); }
+    if (!r.ok) throw Object.assign(new Error(j.code && has('e_' + j.code) ? T('e_' + j.code) : j.error || T('e_server')), { status: r.status });
     return j;
+  }
+  // The signed-in user, or null when signed out.
+  async function whoami() {
+    try { return await api('GET', '/me'); } catch (e) { if (e.status === 401) return null; throw e; }
+  }
+  // Older versions kept the token in localStorage, where any script on the page could read it.
+  // Move it into the httpOnly cookie once, then forget it.
+  async function adoptOldToken() {
+    let old = null;
+    try { old = localStorage.getItem('wl_token'); } catch (e) { return; }
+    if (!old) return;
+    try {
+      const r = await fetch('/api/session/cookie', { method: 'POST', headers: { ...HEADERS, authorization: 'Bearer ' + old } });
+      if (!r.ok && r.status !== 401) return; // try again next time
+    } catch (e) { return; }
+    try { localStorage.removeItem('wl_token'); } catch (e) { /* ignore */ }
   }
   function button(label, fn, cls) {
     const b = h('button', { class: cls || '', type: 'button' }, label);
@@ -61,12 +76,33 @@
   const field = (label, input) => { if (!input.id) input.id = 'f' + ++fieldId; return h('div', {}, h('label', { for: input.id }, label), input); };
   const setCredits = (n) => { S.user.credits = n; document.getElementById('credits').textContent = n; };
   // Go to a page. Setting the same hash fires no hashchange, so render directly in that case.
-  const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
-  function signOut(tellServer = true) {
-    if (tellServer && S.token) fetch('/api/logout', { method: 'POST', headers: { authorization: 'Bearer ' + S.token } }).catch(() => {});
-    S.token = null; S.user = null;
-    try { localStorage.removeItem('wl_token'); } catch (e) { /* ignore */ }
+  // replace: leave no history entry (used after opening an email link, so its token is not kept).
+  const go = (hash, replace) => {
+    if (replace) { history.replaceState(null, '', hash); route(); } else if (location.hash === hash) route(); else location.hash = hash;
+  };
+  async function signOut(tellServer = true) {
+    if (tellServer) await fetch('/api/logout', { method: 'POST', headers: HEADERS }).catch(() => {});
+    S.user = null;
     go('#/auth');
+  }
+  function signedIn(user, message) {
+    S.user = user;
+    setLang(user.uiLang);
+    if (message) toast(message);
+    go('#/', true);
+  }
+  const pwInput = (autocomplete) => h('input', { type: 'password', autocomplete, minlength: 8, maxlength: 200, required: true });
+  // A form whose submit button is disabled while it runs and which shows errors under the fields.
+  function form(fields, label, onSubmit) {
+    const err = h('p', { class: 'err', role: 'alert' });
+    const submit = h('button', { type: 'submit' }, label);
+    const f = h('form', {}, fields, err, submit);
+    f.addEventListener('submit', async (ev) => {
+      ev.preventDefault(); submit.disabled = true; err.textContent = '';
+      try { await onSubmit(); } catch (e) { err.textContent = e.message; }
+      submit.disabled = false;
+    });
+    return f;
   }
   // options: array of strings, or array of [value,label]
   function select(options, value) {
@@ -111,44 +147,72 @@
 
   // ---------- views ----------
   function authView() {
-    let mode = 'login';
+    let mode = 'login', sentTo = '';
     const wrap = h('div', { class: 'card' });
+    const toggle = (to) => h('button', { class: 'ghost', type: 'button', onclick: () => { mode = to; draw(); } }, to === 'login' ? T('have_acc') : T('new_here'));
     const draw = () => {
+      if (mode === 'sent') {
+        wrap.replaceChildren(h('h2', {}, T('check_title')), h('p', {}, T('check_body', { email: sentTo })), h('p', { class: 'muted note' }, T('check_help')), toggle('login'));
+        return;
+      }
       const email = h('input', { type: 'email', autocomplete: 'email', required: true, maxlength: 120 });
-      const pw = h('input', { type: 'password', autocomplete: mode === 'login' ? 'current-password' : 'new-password', minlength: 8, maxlength: 200, required: true });
+      const pw = pwInput(mode === 'login' ? 'current-password' : 'new-password');
       const dob = h('input', { type: 'date', required: true, max: new Date().toISOString().slice(0, 10) });
       const terms = h('input', { type: 'checkbox', required: true });
-      const err = h('p', { class: 'err', role: 'alert' });
-      const form = h('form', {}, field(T('email'), email), field(T('password'), pw));
+      const fields = [field(T('email'), email), field(T('password'), pw)];
       if (mode === 'register') {
-        form.append(field(T('dob'), dob), h('label', { class: 'check' }, terms, h('span', {}, T('terms'))),
+        fields.push(field(T('dob'), dob), h('label', { class: 'check' }, terms, h('span', {}, T('terms'))),
           h('p', { class: 'note' }, h('a', { href: '/terms.html', target: '_blank', rel: 'noopener' }, T('terms_link')), ' · ',
             h('a', { href: '/privacy.html', target: '_blank', rel: 'noopener' }, T('privacy_link'))));
       }
-      const submit = h('button', { type: 'submit' }, mode === 'login' ? T('signin') : T('create'));
-      form.append(err, submit);
-      form.addEventListener('submit', async (ev) => {
-        ev.preventDefault(); submit.disabled = true; err.textContent = '';
-        try {
-          const body = { email: email.value, password: pw.value };
-          if (mode === 'register') { body.birthDate = dob.value; body.acceptTerms = terms.checked; }
-          const r = await api('POST', mode === 'login' ? '/login' : '/register', body);
-          S.token = r.token; S.user = r.user;
-          try { localStorage.setItem('wl_token', r.token); } catch (e) { /* ignore */ }
-          if (mode === 'register' && S.lang !== 'en') { S.user = await api('PATCH', '/me', { uiLang: S.lang }); }
-          else setLang(S.user.uiLang);
-          go('#/');
-        } catch (e) { err.textContent = e.message; submit.disabled = false; }
+      const f = form(fields, mode === 'login' ? T('signin') : T('create'), async () => {
+        if (mode === 'login') {
+          const r = await api('POST', '/login', { email: email.value, password: pw.value });
+          signedIn(r.user);
+        } else {
+          await api('POST', '/register', { email: email.value, password: pw.value, birthDate: dob.value, acceptTerms: terms.checked, uiLang: S.lang });
+          sentTo = email.value.trim(); mode = 'sent'; draw();
+        }
       });
       const langSel = uiLangSelect(S.lang);
       langSel.setAttribute('aria-label', T('ui_lang'));
       langSel.addEventListener('change', () => { setLang(langSel.value); route(); });
-      wrap.replaceChildren(h('h2', {}, mode === 'login' ? T('signin') : T('create')), form,
-        h('button', { class: 'ghost', type: 'button', onclick: () => { mode = mode === 'login' ? 'register' : 'login'; draw(); } }, mode === 'login' ? T('new_here') : T('have_acc')),
-        h('div', { class: 'mt' }, langSel));
+      wrap.replaceChildren(h('h2', {}, mode === 'login' ? T('signin') : T('create')), f,
+        mode === 'login' ? h('p', { class: 'note' }, h('a', { href: '#/forgot' }, T('forgot_link'))) : null,
+        toggle(mode === 'login' ? 'register' : 'login'), h('div', { class: 'mt' }, langSel));
     };
     draw();
     return [h('h1', {}, T('hero_title')), h('p', { class: 'muted' }, T('hero_sub')), wrap];
+  }
+
+  // Opened from the sign-up email: the password chosen at sign-up confirms it is the same person.
+  function verifyView(token) {
+    const pw = pwInput('current-password');
+    return [h('h1', {}, T('verify_title')), h('div', { class: 'card' }, h('p', { class: 'muted' }, T('verify_help')),
+      form([field(T('password'), pw)], T('verify_btn'), async () => {
+        const r = await api('POST', '/verify', { token, password: pw.value });
+        signedIn(r.user, T('verified_toast'));
+      }))];
+  }
+
+  function forgotView() {
+    const email = h('input', { type: 'email', autocomplete: 'email', required: true, maxlength: 120 });
+    const card = h('div', { class: 'card' }, h('p', { class: 'muted' }, T('forgot_help')),
+      form([field(T('email'), email)], T('forgot_btn'), async () => {
+        await api('POST', '/password/forgot', { email: email.value });
+        card.replaceChildren(h('p', {}, T('forgot_sent')), h('p', { class: 'muted note' }, T('check_spam')), h('a', { href: '#/auth' }, T('back_signin')));
+      }), h('p', { class: 'note' }, h('a', { href: '#/auth' }, T('back_signin'))));
+    return [h('h1', {}, T('forgot_title')), card];
+  }
+
+  // Opened from the password reset email.
+  function resetView(token) {
+    const pw = pwInput('new-password');
+    return [h('h1', {}, T('reset_title')), h('div', { class: 'card' }, h('p', { class: 'muted' }, T('reset_help')),
+      form([field(T('new_password'), pw)], T('reset_btn'), async () => {
+        const r = await api('POST', '/password/reset', { token, password: pw.value });
+        signedIn(r.user, T('reset_done'));
+      }))];
   }
 
   function writeView() {
@@ -215,6 +279,7 @@
     const voice = h('textarea', { maxlength: 1500, placeholder: T('voice_ph'), 'aria-label': T('voice_title') });
     voice.value = S.user.voice || '';
     const delPw = h('input', { type: 'password', autocomplete: 'current-password', maxlength: 200 });
+    const curPw = pwInput('current-password'), newPw = pwInput('new-password');
     return [h('h1', {}, T('settings_title')),
       h('div', { class: 'card' }, field(T('ui_lang'), ui), field(T('default_tone'), tone), field(T('default_lang'), lang),
         h('h2', { class: 'mt16' }, T('voice_title')), h('p', { class: 'muted note' }, T('voice_help')), voice,
@@ -223,6 +288,11 @@
           setLang(S.user.uiLang); toast(T('saved_toast')); route();
         }),
         ' ', button(T('signout'), async () => signOut(), 'ghost')),
+      h('div', { class: 'card' }, h('h2', {}, T('pw_title')),
+        form([field(T('pw_current'), curPw), field(T('new_password'), newPw)], T('pw_btn'), async () => {
+          await api('POST', '/me/password', { current: curPw.value, password: newPw.value });
+          curPw.value = ''; newPw.value = ''; toast(T('pw_changed'));
+        })),
       h('div', { class: 'card' }, h('h2', {}, T('export_title')), h('p', { class: 'muted' }, T('export_help')),
         button(T('export_btn'), async () => {
           const data = await api('GET', '/me/export');
@@ -243,24 +313,33 @@
   async function route() {
     const seq = ++renderSeq; // a slower, older render must not overwrite a newer one
     const hash = location.hash || '#/';
-    document.getElementById('nav').hidden = !S.token;
     try {
       if (!S.cfg) S.cfg = await api('GET', '/config');
-      if (S.token && !S.user) { S.user = await api('GET', '/me'); setLang(S.user.uiLang); }
+      if (!S.checked) {
+        await adoptOldToken();
+        S.user = await whoami();
+        S.checked = true;
+        if (S.user) setLang(S.user.uiLang);
+      }
     } catch (e) {
       if (seq === renderSeq) $app.replaceChildren(h('p', { class: 'err' }, e.message), button(T('e_retry'), route));
       return;
     }
     if (seq !== renderSeq) return;
     setLang(S.lang);
+    document.getElementById('nav').hidden = !S.user;
     const b = document.getElementById('banner');
-    const modes = Object.entries({ m_ai: S.cfg.mock.ai, m_pay: S.cfg.mock.billing }).filter(([, v]) => v).map(([k]) => T(k));
+    const modes = Object.entries({ m_ai: S.cfg.mock.ai, m_pay: S.cfg.mock.billing, m_mail: S.cfg.mock.mail }).filter(([, v]) => v).map(([k]) => T(k));
     b.hidden = !modes.length; b.textContent = modes.length ? T('banner', { x: modes.join(', ') }) : '';
-    if (!S.token) { $app.replaceChildren(...authView()); return; }
-    document.getElementById('credits').textContent = S.user.credits;
+    if (S.user) document.getElementById('credits').textContent = S.user.credits;
+    // Email links work whether or not someone is signed in on this device.
+    const link = /^#\/(verify|reset)\/([a-f0-9]{64})$/.exec(hash);
     let view;
     try {
-      if (hash === '#/saved') view = await savedView();
+      if (link) view = link[1] === 'verify' ? verifyView(link[2]) : resetView(link[2]);
+      else if (hash === '#/forgot') view = forgotView();
+      else if (!S.user) view = authView();
+      else if (hash === '#/saved') view = await savedView();
       else if (hash === '#/credits') view = await creditsView();
       else if (hash === '#/settings') view = settingsView();
       else if (hash === '#/auth') { go('#/'); return; }

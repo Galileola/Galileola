@@ -33,6 +33,20 @@ try {
   assert(codes.size >= 15, 'found the error codes (' + codes.size + ')');
   for (const c of codes) assert(L.en['e_' + c], 'no translation for error code ' + c);
 
+  // 3b. Emails exist in every interface language, with the same kinds and the same placeholders.
+  const { TEXTS, render } = require('../lib/emails');
+  for (const code of Object.keys(cfg.uiLangs)) {
+    assert(TEXTS[code], 'emails missing for ' + code);
+    assert.deepStrictEqual(Object.keys(TEXTS[code]).sort(), Object.keys(TEXTS.en).sort(), 'email kinds differ in ' + code);
+    for (const [kind, [subject, text]] of Object.entries(TEXTS[code])) {
+      assert(subject.trim() && text.trim() && !/[\r\n]/.test(subject), `${code}.${kind} subject/text`);
+      const ph = (t) => (t.match(/\{[a-z]+\}/g) || []).sort().join();
+      assert.strictEqual(ph(text), ph(TEXTS.en[kind][1]), `${code}.${kind} placeholders`);
+    }
+  }
+  const m = render('verify', 'toString', { link: 'https://x/#/verify/abc', app: 'https://x/' });
+  assert(m.text.includes('https://x/#/verify/abc') && m.subject === TEXTS.en.verify[0], 'unknown language falls back to English');
+
   // 4. No inline styles or inline scripts: the Content-Security-Policy would block them.
   assert(!/\bstyle\s*:\s*'[^']*[:;]/.test(app) && !/setAttribute\('style'/.test(app), 'app.js sets an inline style');
   for (const f of ['public/index.html', 'public/privacy.html', 'public/terms.html']) {

@@ -23,7 +23,8 @@
 <h2>3. What we collect and why</h2>
 <table>
 <tr><th>Data</th><th>Why</th><th>Legal basis (GDPR)</th></tr>
-<tr><td>Email address, password (stored only as a salted hash)</td><td>Create and secure your account</td><td>Contract (Art. 6(1)(b))</td></tr>
+<tr><td>Email address, password (stored only as a salted hash)</td><td>Create and secure your account; send account emails (sign-up confirmation, password reset, password changed)</td><td>Contract (Art. 6(1)(b))</td></tr>
+<tr><td>Sign-ups that were never confirmed (email address, password hash, interface language)</td><td>Finish creating the account when you open the link we emailed</td><td>Steps before a contract (Art. 6(1)(b)); deleted after 24 hours</td></tr>
 <tr><td>Interface language, default tone and message language</td><td>Remember your settings</td><td>Contract</td></tr>
 <tr><td>Credit balance and credit history</td><td>Provide the service and prevent abuse</td><td>Contract; legal obligation for paid purchases</td></tr>
 <tr><td>Messages you choose to save</td><td>Show them to you later</td><td>Contract</td></tr>
@@ -38,21 +39,22 @@
 <ul>
 <li>AI provider: Anthropic, PBC (receives the text, screenshots and voice samples needed for each request, and an anonymous per-user code that lets it detect abuse without knowing who you are). [STATE HOW LONG THE PROVIDER KEEPS API DATA, FROM ITS CURRENT TERMS.] Data may be processed outside the EEA; transfers rely on [STANDARD CONTRACTUAL CLAUSES / ADEQUACY MECHANISM, CONFIRM WITH PROVIDER TERMS].</li>
 <li>Hosting: [HOSTING PROVIDER, COUNTRY].</li>
+<li>Email delivery: [EMAIL PROVIDER, COUNTRY] (receives your email address and the text of the account emails we send you).</li>
 <li>Payments (when enabled): [PAYMENT PROVIDER]. We never see your card number.</li>
 </ul>
 <p>We do not sell personal data and do not use it for advertising.</p>
 
 <h2>6. Cookies and local storage</h2>
-<p>Wingline uses your browser's local storage for your login token and interface language. These are strictly necessary and we use no advertising or analytics cookies. [UPDATE THIS IF YOU ADD ANALYTICS.]</p>
+<p>Wingline sets one cookie, for your login session (30 days; scripts on the page cannot read it). It uses your browser's local storage only for your interface language. Both are strictly necessary, and we use no advertising or analytics cookies. [UPDATE THIS IF YOU ADD ANALYTICS.]</p>
 
 <h2>7. How long we keep data</h2>
-<p>Account data, saved messages and voice samples: until you delete your account. Sessions: 30 days. Records of paid purchases: [PERIOD REQUIRED BY TAX LAW]. Submitted chats and screenshots: not retained.</p>
+<p>Account data, saved messages and voice samples: until you delete your account. Sessions: 30 days. Sign-ups that were never confirmed: 24 hours. Password reset links: 1 hour. Records of paid purchases (date, credit pack, price; without your email address): [PERIOD REQUIRED BY TAX LAW, ALSO SET AS purchaseRecordYears IN config/app.json], also after you delete your account. Submitted chats and screenshots: not retained.</p>
 
 <h2>8. Your rights</h2>
 <p>You can access, correct, export or delete your data, withdraw consent, object to processing and restrict it. You can download a copy of your data and delete your account and all its data yourself under Settings. For anything else write to [PRIVACY EMAIL]; we answer within one month. You can complain to your data protection authority, for example [AUTORITEIT PERSOONSGEGEVENS (NL) / ANDMEKAITSE INSPEKTSIOON (EE) / OTHER].</p>
 
 <h2>9. Security</h2>
-<p>Passwords are hashed, connections use HTTPS, and access to data is limited. No system is perfectly secure; if a breach puts your rights at risk we will notify you and the authority as the law requires.</p>
+<p>Passwords are hashed, email addresses are confirmed before an account is created, changing or resetting the password signs out your other devices, connections use HTTPS, and access to data is limited. No system is perfectly secure; if a breach puts your rights at risk we will notify you and the authority as the law requires.</p>
 
 <h2>10. Changes</h2>
 <p>We will post changes here and update the date above. For material changes we will tell you in the app.</p>

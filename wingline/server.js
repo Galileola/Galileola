@@ -7,18 +7,31 @@ const { state, save, flush, id } = require('./lib/db');
 const ai = require('./lib/ai');
 const { charged, credit } = require('./lib/credits');
 const { mentionsMinor } = require('./lib/safety');
+const mail = require('./lib/mail');
+const emails = require('./lib/emails');
 
 const app = express();
 const STRIPE = process.env.STRIPE_SECRET_KEY;
 // Free test purchases must never pay for real AI calls: only allowed while the AI is in mock
 // mode, or when the owner explicitly opts in for a private test (ALLOW_MOCK_BILLING=1).
 const MOCK_BILLING = !STRIPE && (ai.MOCK || process.env.ALLOW_MOCK_BILLING === '1');
+const PROD = process.env.NODE_ENV === 'production';
+const PORT = process.env.PORT || 3000;
+// Links in emails come from PUBLIC_URL, never from the request's Host header: an attacker could
+// send a request with their own Host and receive someone else's password reset link.
+const PUBLIC_URL = (process.env.PUBLIC_URL || (PROD ? '' : `http://localhost:${PORT}`)).replace(/\/+$/, '');
 const SESSION_MS = 30 * 86400000;
+const SIGNUP_MS = 24 * 3600000; // sign-up links work for 24 hours
+const RESET_MS = 3600000; // password reset links for 1 hour
 const MAX_SESSIONS_PER_USER = 10;
+const MAX_LINKS_PER_ADDRESS = 3;
+const PURCHASE_KEEP_MS = (cfg.purchaseRecordYears || 7) * 365.25 * 86400000;
 const LIMITS = { generatePerMinute: 20, generatePerDay: 300, ...cfg.limits };
 const IMAGE_MAX_BYTES = 4 * 1024 * 1024;
 
-for (const k of ['users', 'sessions', 'ledger', 'favorites']) state[k] = state[k] || [];
+// signups: sign-ups waiting for the email link; resets: password reset links;
+// purchases: purchase records kept for accounting after an account is deleted.
+for (const k of ['users', 'sessions', 'ledger', 'favorites', 'signups', 'resets', 'purchases']) state[k] = state[k] || [];
 
 // Behind a reverse proxy (Render, Fly, Nginx...) set TRUST_PROXY (for example 1) so rate limits
 // see the visitor's IP instead of the proxy's, and HTTPS is detected for HSTS.
@@ -72,6 +85,24 @@ const clean = (s, n) => (typeof s === 'string' ? s : '').trim().slice(0, n);
 // Look up config by user input only through own keys: cfg.costs['constructor'] is a function.
 const own = (obj, key) => typeof key === 'string' && Object.hasOwn(obj, key);
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const newToken = () => crypto.randomBytes(32).toString('hex');
+const isToken = (t) => typeof t === 'string' && /^[a-f0-9]{64}$/.test(t);
+
+// ---------- CSRF ----------
+// The session is a cookie, and browsers also send cookies with requests that other sites trigger.
+// So every changing request must carry the X-Wingline header: a form on another site cannot set it,
+// and a script on another origin cannot either without a CORS preflight, which this server never
+// allows. A foreign Origin header is refused as well. (A future Stripe webhook is the one route to
+// exempt: it is authenticated by its signature instead.)
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const OWN_ORIGINS = PUBLIC_URL ? [new URL(PUBLIC_URL).origin] : [];
+app.use('/api', (req, res, next) => {
+  if (SAFE_METHODS.has(req.method)) return next();
+  const origin = req.get('origin');
+  const sameOrigin = !origin || OWN_ORIGINS.includes(origin) || origin === `${req.protocol}://${req.get('host')}`;
+  if (req.get('x-wingline') !== '1' || !sameOrigin) return sendError(res, bad('Please reload the page and try again', 403, 'csrf'));
+  next();
+});
 
 const scrypt = promisify(crypto.scrypt); // async: does not block other requests
 async function hashPw(pw) {
@@ -91,32 +122,70 @@ const DUMMY_HASH = crypto.randomBytes(16).toString('hex') + ':' + '00'.repeat(64
 let migrated = false;
 for (const s of state.sessions) if (s.token) { s.tokenHash = sha256(s.token); delete s.token; migrated = true; }
 if (migrated) save();
-function pruneSessions() {
-  const now = Date.now(), before = state.sessions.length;
-  state.sessions = state.sessions.filter((s) => now - s.at < SESSION_MS);
-  return state.sessions.length !== before;
+// Drops expired sessions, sign-up and reset links, and purchase records past their retention.
+function prune() {
+  const now = Date.now();
+  let changed = false;
+  const keep = (k, fresh) => { const n = state[k].length; state[k] = state[k].filter(fresh); changed = changed || state[k].length !== n; };
+  keep('sessions', (s) => now - s.at < SESSION_MS);
+  keep('signups', (s) => now - s.at < SIGNUP_MS);
+  keep('resets', (r) => now - r.at < RESET_MS);
+  keep('purchases', (p) => now - p.at < PURCHASE_KEEP_MS);
+  return changed;
 }
 function newSession(user) {
-  pruneSessions();
+  prune();
   const mine = state.sessions.filter((s) => s.userId === user.id).sort((a, b) => a.at - b.at);
   if (mine.length >= MAX_SESSIONS_PER_USER) {
     const drop = new Set(mine.slice(0, mine.length - MAX_SESSIONS_PER_USER + 1));
     state.sessions = state.sessions.filter((s) => !drop.has(s));
   }
-  const token = crypto.randomBytes(32).toString('hex');
+  const token = newToken();
   state.sessions.push({ tokenHash: sha256(token), userId: user.id, at: Date.now() });
   save();
   return token;
 }
 const pub = (u) => ({ id: u.id, email: u.email, credits: u.credits, language: u.language, tone: u.tone, uiLang: u.uiLang || 'en', voice: u.voice || '' });
 
-function auth(req, res, next) {
+// The web app keeps the session in an httpOnly cookie: page scripts cannot read it, so even an
+// injected script could not steal the token. On HTTPS the __Host- prefix makes browsers refuse a
+// cookie of that name set by a subdomain or over plain HTTP. Production always uses HTTPS cookies.
+const isSecure = (req) => req.secure || PROD;
+const cookieName = (secure) => (secure ? '__Host-wl_session' : 'wl_session');
+const cookieOpts = (secure) => ({ httpOnly: true, secure, sameSite: 'strict', path: '/' });
+function setSessionCookie(req, res, token) {
+  const secure = isSecure(req);
+  res.cookie(cookieName(secure), token, { ...cookieOpts(secure), maxAge: SESSION_MS });
+}
+function clearSessionCookie(req, res) {
+  const secure = isSecure(req);
+  res.clearCookie(cookieName(secure), cookieOpts(secure));
+}
+function readCookie(req, name) {
+  for (const part of (req.get('cookie') || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return '';
+}
+// A bearer token (older app versions, future native apps) or the cookie.
+function sessionToken(req) {
   const m = /^Bearer ([a-f0-9]{64})$/.exec(req.get('authorization') || '');
-  const h = m && sha256(m[1]);
+  const t = m ? m[1] : readCookie(req, cookieName(isSecure(req)));
+  return isToken(t) ? t : null;
+}
+function signIn(req, res, user) {
+  setSessionCookie(req, res, newSession(user));
+  res.json({ user: pub(user) }); // the token is only in the httpOnly cookie
+}
+
+function auth(req, res, next) {
+  const token = sessionToken(req);
+  const h = token && sha256(token);
   const s = h && state.sessions.find((x) => x.tokenHash === h && Date.now() - x.at < SESSION_MS);
   const user = s && state.users.find((u) => u.id === s.userId);
   if (!user) return res.status(401).json({ error: 'Not signed in', code: 'not_signed_in' });
-  req.user = user; req.session = s;
+  req.user = user; req.session = s; req.token = token;
   next();
 }
 
@@ -133,7 +202,7 @@ function throttle(key, n, windowMs, record = true) {
 setInterval(() => {
   const now = Date.now();
   for (const [k, arr] of hits) if (!arr.length || now - arr[arr.length - 1] > 86400000) hits.delete(k);
-  if (pruneSessions()) save();
+  if (prune()) save();
 }, 10 * 60000).unref();
 
 function ageFrom(iso) {
@@ -147,7 +216,38 @@ function ageFrom(iso) {
   if (now.getUTCMonth() + 1 < mo || (now.getUTCMonth() + 1 === mo && now.getUTCDate() < d)) age--;
   return age > 120 ? null : age;
 }
-const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+// No spaces, commas, quotes or angle brackets: such an "address" could be read as several recipients.
+const EMAIL_RE = /^[^\s@,;:<>()[\]"\\]+@[^\s@,;:<>()[\]"\\]+\.[^\s@,;:<>()[\]"\\]+$/;
+const emailFrom = (b) => (typeof b.email === 'string' ? b.email : '').trim().toLowerCase();
+const passwordFrom = (b, k = 'password') => (typeof b[k] === 'string' ? b[k] : '');
+const checkNewPassword = (pw) => { if (pw.length < 8 || pw.length > 200) throw bad('Password must be 8 to 200 characters', 400, 'bad_password'); };
+const badLink = () => bad('This link is invalid or has expired', 400, 'bad_link');
+const tooMany = () => bad('Too many attempts, try later', 429, 'rate_limited');
+
+// ---------- email ----------
+// At most 5 emails per address per hour, so the forms cannot be used to flood someone's inbox.
+// Over the limit nothing is sent, and the answer stays the same.
+function sendMail(to, lang, kind, token) {
+  if (throttle('mail' + to, 5, 3600000)) return;
+  if (!PUBLIC_URL) { console.error('Email not sent: set PUBLIC_URL (for example https://wingline.example) so links can be built.'); return; }
+  const appUrl = PUBLIC_URL + '/';
+  const link = token ? `${appUrl}#/${kind === 'reset' ? 'reset' : 'verify'}/${token}` : '';
+  mail.queue({ to, ...emails.render(kind, lang, { app: appUrl, link }) });
+}
+// A sign-up waits for the link in the email; only then is the account created (and the free
+// credits given). The link asks for the password chosen at sign-up, so a link someone else
+// requested for your address cannot sign you into an account whose password they know.
+function startSignup({ email, pass, uiLang, adultConfirmedAt, termsAcceptedAt }) {
+  const token = newToken(), now = Date.now();
+  const mine = state.signups.filter((s) => s.email === email);
+  if (mine.length >= MAX_LINKS_PER_ADDRESS) {
+    const drop = new Set(mine.slice(0, mine.length - MAX_LINKS_PER_ADDRESS + 1));
+    state.signups = state.signups.filter((s) => !drop.has(s));
+  }
+  state.signups.push({ id: id('sgn'), tokenHash: sha256(token), email, pass, uiLang, adultConfirmedAt: adultConfirmedAt || now, termsAcceptedAt: termsAcceptedAt || now, at: now, tries: 0 });
+  save();
+  sendMail(email, uiLang, 'verify', token);
+}
 const IMAGE_MAGIC = {
   'image/jpeg': (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
   'image/png': (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
@@ -155,54 +255,146 @@ const IMAGE_MAGIC = {
 };
 
 // ---------- public ----------
-app.get('/api/config', (req, res) => res.json({ costs: cfg.costs, uiLangs: cfg.uiLangs, tones: cfg.tones, languages: cfg.languages, packs: cfg.packs, mock: { ai: ai.MOCK, billing: MOCK_BILLING }, billing: MOCK_BILLING }));
+app.get('/api/config', (req, res) => res.json({ costs: cfg.costs, uiLangs: cfg.uiLangs, tones: cfg.tones, languages: cfg.languages, packs: cfg.packs, mock: { ai: ai.MOCK, billing: MOCK_BILLING, mail: mail.MOCK }, billing: MOCK_BILLING }));
 
 app.post('/api/register', wrap(async (req, res) => {
-  // 30 attempts and 10 new accounts per hour per IP (each account gets free credits).
-  if (throttle('reg-try' + req.ip, 30, 3600000) || throttle('reg-new' + req.ip, 10, 3600000, false)) throw bad('Too many sign-ups, try later', 429, 'rate_limited');
+  if (throttle('reg-try' + req.ip, 30, 3600000)) throw bad('Too many sign-ups, try later', 429, 'rate_limited');
   const b = body(req);
-  const email = (typeof b.email === 'string' ? b.email : '').trim().toLowerCase();
-  const pw = typeof b.password === 'string' ? b.password : '';
+  const email = emailFrom(b);
+  const pw = passwordFrom(b);
   if (email.length > 120 || !EMAIL_RE.test(email)) throw bad('Valid email required', 400, 'bad_email');
-  if (pw.length < 8 || pw.length > 200) throw bad('Password must be 8 to 200 characters', 400, 'bad_password');
+  checkNewPassword(pw);
   const age = ageFrom(b.birthDate);
   if (age === null) throw bad('Enter your date of birth', 400, 'bad_dob');
   if (age < 18) throw bad('You must be 18 or older to use Wingline', 403, 'underage');
   if (b.acceptTerms !== true) throw bad('Please accept the terms', 400, 'terms');
-  if (state.users.some((u) => u.email === email)) throw bad('Email already registered', 409, 'email_taken');
-  const pass = await hashPw(pw);
-  // Check again: another sign-up with this email may have finished while we were hashing.
-  if (state.users.some((u) => u.email === email)) throw bad('Email already registered', 409, 'email_taken');
+  // 10 sign-ups per IP per hour (each confirmed account gets free credits).
+  if (throttle('reg-ok' + req.ip, 10, 3600000)) throw bad('Too many sign-ups, try later', 429, 'rate_limited');
+  const uiLang = own(cfg.uiLangs, b.uiLang) ? b.uiLang : 'en';
+  const pass = await hashPw(pw); // also for a known address, so both take the same time
   // Date of birth is checked and then discarded; we only keep the fact that the person confirmed they are an adult.
+  const user = state.users.find((u) => u.email === email);
+  if (user) sendMail(email, user.uiLang || 'en', 'exists'); // tells the owner; changes nothing
+  else startSignup({ email, pass, uiLang });
+  // The same answer either way, so the form does not reveal who has an account.
+  res.status(202).json({ ok: true });
+}));
+
+// Opening the link from the sign-up email: creates the account and signs in.
+app.post('/api/verify', wrap(async (req, res) => {
+  if (throttle('verify' + req.ip, 30, 900000)) throw tooMany();
+  const b = body(req);
+  const pw = passwordFrom(b);
+  const s = isToken(b.token) && state.signups.find((x) => x.tokenHash === sha256(b.token) && Date.now() - x.at < SIGNUP_MS);
+  if (!s) throw badLink();
+  if (pw.length > 200 || !(await checkPw(pw, s.pass))) {
+    if (++s.tries >= 5) state.signups = state.signups.filter((x) => x !== s); // five wrong passwords end the link
+    save();
+    throw bad('Wrong password', 403, 'wrong_password');
+  }
+  // The link may have been used (or the address confirmed with another link) while we checked.
+  if (!state.signups.includes(s) || state.users.some((u) => u.email === s.email)) throw badLink();
   const now = Date.now();
-  const user = { id: id('usr'), email, pass, credits: cfg.signupCredits, language: 'English', tone: 'flirty', adultConfirmedAt: now, termsAcceptedAt: now, createdAt: now };
+  const language = cfg.languages.includes(cfg.uiLangs[s.uiLang]) ? cfg.uiLangs[s.uiLang] : 'English';
+  const user = { id: id('usr'), email: s.email, pass: s.pass, credits: cfg.signupCredits, language, tone: 'flirty', uiLang: s.uiLang, adultConfirmedAt: s.adultConfirmedAt, termsAcceptedAt: s.termsAcceptedAt, emailVerifiedAt: now, createdAt: now };
   state.users.push(user);
+  state.signups = state.signups.filter((x) => x.email !== s.email); // other links for this address stop working
   state.ledger.push({ id: id('led'), userId: user.id, delta: cfg.signupCredits, reason: 'signup bonus', at: now });
-  throttle('reg-new' + req.ip, 10, 3600000);
-  res.json({ token: newSession(user), user: pub(user) });
+  signIn(req, res, user);
 }));
 
 app.post('/api/login', wrap(async (req, res) => {
   const b = body(req);
-  const email = (typeof b.email === 'string' ? b.email : '').trim().toLowerCase().slice(0, 200);
-  if (throttle('login-ip' + req.ip, 50, 900000) || throttle('login' + req.ip + email, 10, 900000)) throw bad('Too many attempts, try later', 429, 'rate_limited');
-  const pw = typeof b.password === 'string' ? b.password : '';
+  const email = emailFrom(b).slice(0, 200);
+  if (throttle('login-ip' + req.ip, 50, 900000) || throttle('login' + req.ip + email, 10, 900000)) throw tooMany();
+  const pw = passwordFrom(b);
   const user = state.users.find((u) => u.email === email);
-  const ok = await checkPw(pw.length <= 200 ? pw : '', user ? user.pass : DUMMY_HASH);
-  if (!user || !ok || pw.length > 200) throw bad('Wrong email or password', 401, 'bad_login');
-  res.json({ token: newSession(user), user: pub(user) });
+  // No account yet: check against the newest sign-up for this address that was never confirmed.
+  const pending = user ? null : state.signups.filter((s) => s.email === email && Date.now() - s.at < SIGNUP_MS).pop();
+  const ok = await checkPw(pw.length <= 200 ? pw : '', user ? user.pass : pending ? pending.pass : DUMMY_HASH);
+  if (!ok || pw.length > 200 || !(user || pending)) throw bad('Wrong email or password', 401, 'bad_login');
+  if (!user) {
+    // The right password, but the email was never confirmed: send a fresh link. Only someone who
+    // knows the password learns this.
+    if (!state.users.some((u) => u.email === email)) startSignup(pending);
+    throw bad('Please confirm your email first. We sent you a new link.', 403, 'unverified');
+  }
+  signIn(req, res, user);
+}));
+
+// Ends this session on the server and removes the cookie (works with an expired session too).
+app.post('/api/logout', (req, res) => {
+  const token = sessionToken(req);
+  if (token) {
+    const h = sha256(token);
+    state.sessions = state.sessions.filter((s) => s.tokenHash !== h);
+    save();
+  }
+  clearSessionCookie(req, res);
+  res.json({ ok: true });
+});
+
+// Forgotten password: always the same answer, whether or not the address has an account.
+app.post('/api/password/forgot', wrap(async (req, res) => {
+  if (throttle('forgot' + req.ip, 10, 900000)) throw tooMany();
+  const email = emailFrom(body(req));
+  if (email.length > 120 || !EMAIL_RE.test(email)) throw bad('Valid email required', 400, 'bad_email');
+  const user = state.users.find((u) => u.email === email);
+  if (user) {
+    const token = newToken();
+    const mine = state.resets.filter((r) => r.userId === user.id);
+    if (mine.length >= MAX_LINKS_PER_ADDRESS) state.resets = state.resets.filter((r) => r !== mine[0]);
+    state.resets.push({ tokenHash: sha256(token), userId: user.id, at: Date.now() });
+    save();
+    sendMail(email, user.uiLang || 'en', 'reset', token);
+  }
+  res.status(202).json({ ok: true });
+}));
+
+// Opening the reset link: sets the new password, signs out every other session, signs in here.
+app.post('/api/password/reset', wrap(async (req, res) => {
+  if (throttle('reset' + req.ip, 30, 900000)) throw tooMany();
+  const b = body(req);
+  const r = isToken(b.token) && state.resets.find((x) => x.tokenHash === sha256(b.token) && Date.now() - x.at < RESET_MS);
+  const user = r && state.users.find((u) => u.id === r.userId);
+  if (!user) throw badLink();
+  const pw = passwordFrom(b);
+  checkNewPassword(pw);
+  const pass = await hashPw(pw);
+  if (!state.resets.includes(r) || !state.users.includes(user)) throw badLink(); // used while we hashed
+  user.pass = pass;
+  state.resets = state.resets.filter((x) => x.userId !== user.id); // each link works once
+  state.sessions = state.sessions.filter((s) => s.userId !== user.id);
+  signIn(req, res, user);
 }));
 
 // ---------- authed ----------
 app.use('/api', auth);
 
-app.post('/api/logout', (req, res) => {
-  state.sessions = state.sessions.filter((s) => s !== req.session);
-  save();
-  res.json({ ok: true });
+// Moves a session from an older app version (token kept in localStorage) into the httpOnly cookie.
+app.post('/api/session/cookie', (req, res) => {
+  setSessionCookie(req, res, req.token);
+  res.json(pub(req.user));
 });
 
 app.get('/api/me', (req, res) => res.json(pub(req.user)));
+
+// Change password: needs the current one; signs out every other session and tells the owner by email.
+app.post('/api/me/password', wrap(async (req, res) => {
+  if (throttle('pw' + req.user.id, 5, 900000)) throw tooMany();
+  const b = body(req);
+  const current = passwordFrom(b, 'current'), pw = passwordFrom(b);
+  checkNewPassword(pw);
+  if (current.length > 200 || !(await checkPw(current, req.user.pass))) throw bad('Wrong password', 403, 'wrong_password');
+  const pass = await hashPw(pw);
+  if (!state.users.includes(req.user)) throw bad('Not signed in', 401, 'not_signed_in'); // deleted meanwhile
+  req.user.pass = pass;
+  state.resets = state.resets.filter((x) => x.userId !== req.user.id);
+  state.sessions = state.sessions.filter((s) => s.userId !== req.user.id || s === req.session);
+  save();
+  sendMail(req.user.email, req.user.uiLang || 'en', 'changed');
+  res.json({ ok: true });
+}));
 app.patch('/api/me', wrap(async (req, res) => {
   const b = body(req);
   if (b.language !== undefined && !cfg.languages.includes(b.language)) throw bad('Unknown language');
@@ -295,7 +487,7 @@ app.post('/api/billing/checkout', wrap(async (req, res) => {
   if (!pack) throw bad('Unknown pack');
   if (STRIPE) throw bad('Live payments are not wired yet', 501, 'billing_off');
   if (!MOCK_BILLING) throw bad('Buying credits is not available yet', 503, 'billing_off');
-  credit(req.user, pack.credits, 'mock purchase ' + pack.id);
+  credit(req.user, pack.credits, 'mock purchase ' + pack.id, { purchase: { pack: pack.id, price: pack.price, currency: 'EUR', mock: true } });
   res.json({ mock: true, credits: req.user.credits });
 }));
 
@@ -304,9 +496,16 @@ app.delete('/api/me', wrap(async (req, res) => {
   if (throttle('del' + req.user.id, 5, 900000)) throw bad('Too many attempts, try later', 429, 'rate_limited');
   const pw = body(req).password;
   if (typeof pw !== 'string' || pw.length > 200 || !(await checkPw(pw, req.user.pass))) throw bad('Wrong password', 403, 'wrong_password');
-  const uid = req.user.id;
-  for (const k of ['users', 'sessions', 'ledger', 'favorites']) state[k] = state[k].filter((x) => (k === 'users' ? x.id : x.userId) !== uid);
+  const uid = req.user.id, email = req.user.email, now = Date.now();
+  // Tax law requires keeping purchase records: they stay (cfg.purchaseRecordYears), without the
+  // email address or account id. Everything else of this user is removed.
+  for (const l of state.ledger) {
+    if (l.userId === uid && l.purchase) state.purchases.push({ id: l.id, at: l.at, credits: l.delta, ...l.purchase, accountDeletedAt: now });
+  }
+  for (const k of ['users', 'sessions', 'ledger', 'favorites', 'resets']) state[k] = state[k].filter((x) => (k === 'users' ? x.id : x.userId) !== uid);
+  state.signups = state.signups.filter((x) => x.email !== email);
   save();
+  clearSessionCookie(req, res);
   res.json({ ok: true });
 }));
 
@@ -319,9 +518,10 @@ app.use((req, res) => res.status(404).json({ error: 'Not found', code: 'not_foun
 app.use((err, req, res, next) => sendError(res, err)); // eslint-disable-line no-unused-vars
 
 if (require.main === module) {
-  const port = process.env.PORT || 3000;
-  const server = app.listen(port, () => console.log(`Wingline on http://localhost:${port}` + (ai.MOCK ? ' (AI mock mode)' : ` (AI: ${ai.MODEL})`) + (MOCK_BILLING ? ' (test purchases on)' : '')));
-  if (process.env.NODE_ENV === 'production' && !process.env.TRUST_PROXY) console.warn('Warning: TRUST_PROXY is not set. Behind a proxy, every visitor shares one rate limit.');
+  const server = app.listen(PORT, () => console.log(`Wingline on http://localhost:${PORT}` + (ai.MOCK ? ' (AI mock mode)' : ` (AI: ${ai.MODEL})`) + (MOCK_BILLING ? ' (test purchases on)' : '') + (mail.MODE ? ` (${mail.MODE})` : '')));
+  if (PROD && !process.env.TRUST_PROXY) console.warn('Warning: TRUST_PROXY is not set. Behind a proxy, every visitor shares one rate limit.');
+  if (PROD && !process.env.SMTP_URL) console.warn('Warning: SMTP_URL is not set. Sign-up and password reset emails are not sent, so nobody can sign up.');
+  if (PROD && !process.env.PUBLIC_URL) console.warn('Warning: PUBLIC_URL is not set (for example https://wingline.example). Emails cannot contain links, and behind an HTTPS proxy the site\'s own requests may be refused.');
   const stop = () => { server.close(); flush(); process.exit(0); };
   for (const s of ['SIGINT', 'SIGTERM']) process.on(s, stop);
 }

@@ -47,13 +47,31 @@ What was found in the uploaded version, what changed, and what is still open. Ev
 - If a request has no valid tone or language, the user's saved defaults are used instead of flirty/English.
 - New: Settings has "Download my data" (GDPR access and portability) and a password field for deleting the account.
 
-## Still open (not changed)
+## Second round: the open points, fixed
 
-- No email verification: one person can open many accounts for the free sign-up credits (now 10 new accounts per IP per hour).
-- Sign-up still says "email already registered", which shows whether someone has an account. Fixing that needs email verification.
-- The login token is kept in `localStorage`. Script injection would expose it; the CSP and the text-only DOM helper make that unlikely. An httpOnly cookie plus CSRF protection would be stronger.
-- Account deletion deletes the credit history. Once real payments exist, purchase records must be kept as long as tax law requires.
-- No password change or reset yet.
-- JSON store: single process only; move to Postgres before many users.
-- Age is self-declared. The legal pages are drafts, and the et/ru/fi text (including the new error messages) needs a native speaker's review.
-- The real AI path was tested against a fake Anthropic API, not with a real key. Run one real request after deploying.
+1. **Email confirmation.** Signing up no longer creates an account: it sends a link (valid 24 hours). The account, and its 10 free credits, exist only once the link is opened. Made-up addresses get nothing, so one person can no longer collect free credits with invented emails. The link asks for the password chosen at sign-up, so a link someone else requested for your address cannot sign you into an account whose password they know. Signing in before confirming sends a fresh link.
+2. **Sign-up no longer reveals who has an account.** A registered address gets the same answer, status and timing as a new one ("check your email"); its owner receives a "someone tried to sign up with your email" message instead, and nothing about the account changes. "Forgot password" answers the same way for every address.
+3. **The login token is in an httpOnly cookie,** not `localStorage`: scripts on the page cannot read it, so even an injected script could not steal it. The cookie is `SameSite=Strict`, uses the `__Host-` prefix on HTTPS, and is never in a response body. CSRF protection: every changing request needs the `X-Wingline: 1` header (a form or script on another site cannot send it without CORS, which is never allowed), and a foreign `Origin` is refused. Browsers signed in with the old version stay signed in: their token moves into the cookie once.
+4. **Password reset and change.** "Forgot your password?" emails a one-time link (1 hour). Settings has "Change password" (needs the current one). Both sign out every other device; a change also emails the owner.
+5. **Purchase records survive account deletion,** without the email address or account id, for `purchaseRecordYears` (config, default 7). Everything else is still deleted. Purchases now record pack, price and currency.
+6. **A second server on the same data file refuses to start.** Two processes would silently overwrite each other's changes; now a lock file prevents it (a leftover lock from a crash is taken over).
+
+Also in this round:
+- Emails cannot be used to flood an inbox: at most 5 per address per hour, and 10 sign-ups per IP per hour. Each sign-up email holds only fixed text and the link, nothing the person signing up typed.
+- Email links come from `PUBLIC_URL`, never from the request's `Host` header (otherwise an attacker could get reset links pointing at their own site).
+- Addresses with commas, quotes, spaces or angle brackets are refused, and the mailer gets an address object, so an "address" can never turn into several recipients.
+- Emails in en/et/ru/fi (the language chosen at sign-up); the default message language follows the interface language.
+- New tests: the whole sign-up, reset and change flows (via `MAIL_FILE`), cookie flags, CSRF, the "someone else's link" case, link expiry after 5 wrong passwords, the email limit, purchase records, and the second-process lock. A browser run (Estonian UI) went through sign-up on one device and confirmation on another, a password change signing out the other device, a reset, reuse of a reset link, the old-token move, and a sign-up with a registered address; there were no console or CSP errors.
+
+To know when deploying this version:
+- Set `PUBLIC_URL`, `SMTP_URL` and `MAIL_FROM` (with SPF/DKIM). Without SMTP nobody can finish signing up in production; the server warns at start.
+- `NODE_ENV=production` makes the cookie HTTPS-only: serve the site over HTTPS.
+- Existing accounts are treated as confirmed. Unconfirmed sign-ups are deleted after 24 hours.
+- Other API clients must send `X-Wingline: 1` on POST/PATCH/DELETE. A bearer token in the `Authorization` header still works (for a future native app).
+
+## Still open
+
+- Email confirmation stops invented addresses, not disposable inboxes. If free credits get farmed, block disposable email domains or ask for a phone number.
+- JSON store: one process only (now enforced). Move to Postgres before many users.
+- Age is self-declared. The legal pages are drafts, and the et/ru/fi text (interface, error messages and now the emails) needs a native speaker's review.
+- Tested against a fake Anthropic API and with emails written to a file, not with a real API key or a real SMTP server. After deploying, run one real AI request and one real sign-up.

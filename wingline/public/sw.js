@@ -1,6 +1,6 @@
 // App-shell cache only. API calls always go to the network; pages are network-first with
 // the cache as an offline fallback. Bump CACHE when the shell changes shape.
-const CACHE = 'wingline-v2';
+const CACHE = 'wingline-v3';
 const SHELL = ['/', '/styles.css', '/app.js', '/i18n.js', '/manifest.webmanifest', '/icon.svg'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));

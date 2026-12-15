@@ -2,6 +2,7 @@
   "costs": { "openers": 1, "replies": 1, "profile": 2 },
   "signupCredits": 10,
   "limits": { "generatePerMinute": 20, "generatePerDay": 300 },
+  "purchaseRecordYears": 7,
   "uiLangs": { "en": "English", "et": "Estonian", "ru": "Russian", "fi": "Finnish" },
   "tones": ["flirty", "funny", "cool", "romantic", "witty", "friendly"],
   "languages": ["English", "Estonian", "Russian", "Finnish", "Latvian", "Lithuanian", "Swedish", "Dutch", "German", "French", "Spanish", "Italian", "Portuguese", "Polish", "Ukrainian", "Turkish", "Arabic", "Hindi", "Japanese", "Korean", "Chinese"],

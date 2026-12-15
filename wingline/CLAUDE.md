@@ -6,13 +6,14 @@ AI dating assistant (openers, replies from chat/screenshot, profile openers) in 
 `npm install`, `npm start` (http://localhost:3000), `npm test` (all three test files, must stay green). No keys = mock mode.
 
 ## Layout
-- `server.js`: Express API, security headers, auth (async scrypt, hashed bearer tokens), 18+ gate, /api/generate, favorites, credits, data export, account deletion
+- `server.js`: Express API, security headers, CSRF check, auth (async scrypt, hashed tokens in an httpOnly cookie), sign-up confirmed by email, password reset/change, 18+ gate, /api/generate, favorites, credits, data export, account deletion
 - `lib/ai.js`: Anthropic SDK call (structured JSON output, refusal handling), safety rules prompt (`RULES`), mock mode
 - `lib/safety.js`: local under-18 check (`mentionsMinor`), multilingual
-- `lib/credits.js`: `charged()` debits first and refunds on any failure or refusal; `lib/db.js`: JSON store
+- `lib/credits.js`: `charged()` debits first and refunds on any failure or refusal; `lib/db.js`: JSON store (one process per file, enforced by a lock)
+- `lib/mail.js`: sends email (SMTP_URL, or console/MAIL_FILE in dev and tests); `lib/emails.js`: email texts in en/et/ru/fi
 - `config/app.json`: costs, limits, tones, 21 message languages, UI languages, packs
 - `public/`: PWA, vanilla JS, `h()` DOM helper (textContent only, never innerHTML), `i18n.js` translations (en, et, ru, fi)
-- `test/`: `static.js` (translations, error codes, CSP, under-18 cases), `smoke.js` (API), `ai.js` (real AI path against a fake API)
+- `test/`: `static.js` (translations, email texts, error codes, CSP, under-18 cases), `smoke.js` (API, sign-up/reset flows via MAIL_FILE), `ai.js` (real AI path against a fake API), `client.js` (test client with a cookie jar)
 
 ## Rules
 - Adults only. Never store date of birth. Refuse minors before spending credits.
@@ -23,6 +24,10 @@ AI dating assistant (openers, replies from chat/screenshot, profile openers) in 
 - Look up config with user input only through own keys (`own(cfg.costs, mode)`), never `cfg.costs[mode]` alone: `cfg.costs.constructor` exists.
 - Server errors the user can see carry a `code`; each code needs an `e_<code>` key in all four languages (`test/static.js` checks).
 - No inline styles or scripts (the Content-Security-Policy blocks them): use classes in `styles.css`.
+- Never return the session token in a response body or store it where page scripts can read it: `signIn()` sets the cookie.
+- Changing API requests need the `X-Wingline: 1` header (CSRF); the client's `api()` sends it.
+- Answers must not reveal whether an email has an account (sign-up, sign-in, forgot password): same status, body and timing.
+- Links in emails come from `PUBLIC_URL`, never from the request's Host header. New email texts go in `lib/emails.js` in all four languages.
 
 ## Roadmap
 1. Real Stripe payments and subscriptions

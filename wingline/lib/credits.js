@@ -14,11 +14,12 @@ function debit(user, amount, reason) {
   save();
   return true;
 }
-function credit(user, amount, reason) {
+// extra: more fields for the history row, for example the price of a purchase.
+function credit(user, amount, reason, extra) {
   checkAmount(amount);
   if (!state.users.includes(user)) return; // account was deleted while the request ran
   user.credits += amount;
-  state.ledger.push({ id: id('led'), userId: user.id, delta: amount, reason, at: Date.now() });
+  state.ledger.push({ ...extra, id: id('led'), userId: user.id, delta: amount, reason, at: Date.now() });
   save();
 }
 

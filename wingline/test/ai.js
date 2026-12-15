@@ -3,6 +3,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
+const { client, signup } = require('./client');
 
 const seen = [];
 const fake = http.createServer((req, res) => {
@@ -33,27 +34,22 @@ fake.listen(0, '127.0.0.1', () => {
   process.env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:' + fake.address().port;
   delete process.env.ANTHROPIC_MODEL;
   delete process.env.ALLOW_MOCK_BILLING;
-  process.env.DB_FILE = path.join(os.tmpdir(), 'wingline-ai-test-' + process.pid + '-' + Date.now() + '.json');
+  const tmp = path.join(os.tmpdir(), 'wingline-ai-test-' + process.pid + '-' + Date.now());
+  process.env.DB_FILE = tmp + '.json';
+  process.env.MAIL_FILE = tmp + '.mail';
   const app = require('../server');
-  const yearsAgo = (n) => { const d = new Date(); d.setUTCFullYear(d.getUTCFullYear() - n); return d.toISOString().slice(0, 10); };
 
   const srv = app.listen(0, async () => {
     const base = 'http://localhost:' + srv.address().port;
-    let token = '';
-    const call = async (method, p, body, expect = 200) => {
-      const r = await fetch(base + p, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
-      const j = await r.json();
-      assert.strictEqual(r.status, expect, `${method} ${p} -> ${r.status} ${JSON.stringify(j).slice(0, 200)}`);
-      return j;
-    };
+    const c = client(base);
+    const call = (...a) => c.call(...a);
     const credits = async () => (await call('GET', '/api/me')).credits;
     try {
       const cfg = await call('GET', '/api/config');
       assert.strictEqual(cfg.mock.ai, false);
       assert.strictEqual(cfg.billing, false, 'no free purchases while real AI is on');
 
-      const r = await call('POST', '/api/register', { email: 'ai@b.co', password: 'longenough1', birthDate: yearsAgo(30), acceptTerms: true });
-      token = r.token;
+      const r = { user: await signup(c, process.env.MAIL_FILE, 'ai@b.co') };
       await call('PATCH', '/api/me', { uiLang: 'fi' });
       assert.strictEqual((await call('POST', '/api/billing/checkout', { packId: 'pack50' }, 503)).code, 'billing_off');
 

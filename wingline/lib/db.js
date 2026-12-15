@@ -5,7 +5,30 @@ const crypto = require('crypto');
 const FILE = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'db.json');
 fs.mkdirSync(path.dirname(FILE), { recursive: true, mode: 0o700 });
 
-let state = { users: [], sessions: [], ledger: [], favorites: [] };
+// One process only: two servers on one file would overwrite each other's changes (lost
+// accounts, sign-ups and credits). A second one refuses to start instead.
+const LOCK = FILE + '.lock';
+function alive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+function lock() {
+  try {
+    fs.writeFileSync(LOCK, String(process.pid), { flag: 'wx', mode: 0o600 });
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+    const pid = Number(fs.readFileSync(LOCK, 'utf8'));
+    if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && alive(pid)) {
+      throw new Error(`${FILE} is in use by another Wingline process (pid ${pid}). Run only one server per data file. If none is running, delete ${LOCK}.`);
+    }
+    fs.writeFileSync(LOCK, String(process.pid), { mode: 0o600 }); // left over from a crash
+  }
+  process.on('exit', () => {
+    try { if (fs.readFileSync(LOCK, 'utf8') === String(process.pid)) fs.unlinkSync(LOCK); } catch (e) { /* already gone */ }
+  });
+}
+lock();
+
+let state = { users: [], sessions: [], ledger: [], favorites: [], signups: [], resets: [], purchases: [] };
 if (fs.existsSync(FILE)) {
   let loaded;
   try { loaded = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) {
