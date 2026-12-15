@@ -1,0 +1,12 @@
+{
+  "costs": { "openers": 1, "replies": 1, "profile": 2 },
+  "signupCredits": 10,
+  "uiLangs": { "en": "English", "et": "Estonian", "ru": "Russian", "fi": "Finnish" },
+  "tones": ["flirty", "funny", "cool", "romantic", "witty", "friendly"],
+  "languages": ["English", "Estonian", "Russian", "Finnish", "Latvian", "Lithuanian", "Swedish", "Dutch", "German", "French", "Spanish", "Italian", "Portuguese", "Polish", "Ukrainian", "Turkish", "Arabic", "Hindi", "Japanese", "Korean", "Chinese"],
+  "packs": [
+    { "id": "pack50", "credits": 50, "price": 4.99 },
+    { "id": "pack200", "credits": 200, "price": 14.99 },
+    { "id": "pack1000", "credits": 1000, "price": 49.0 }
+  ]
+}
