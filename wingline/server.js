@@ -3,9 +3,10 @@ const crypto = require('crypto');
 const path = require('path');
 const { promisify } = require('util');
 const cfg = require('./config/app.json');
-const { state, save, flush, id } = require('./lib/db');
+const db = require('./lib/db');
+const { id, throttle } = db;
 const ai = require('./lib/ai');
-const { charged, credit } = require('./lib/credits');
+const { charged, credit, balance } = require('./lib/credits');
 const { mentionsMinor } = require('./lib/safety');
 const mail = require('./lib/mail');
 const emails = require('./lib/emails');
@@ -28,10 +29,6 @@ const MAX_LINKS_PER_ADDRESS = 3;
 const PURCHASE_KEEP_MS = (cfg.purchaseRecordYears || 7) * 365.25 * 86400000;
 const LIMITS = { generatePerMinute: 20, generatePerDay: 300, ...cfg.limits };
 const IMAGE_MAX_BYTES = 4 * 1024 * 1024;
-
-// signups: sign-ups waiting for the email link; resets: password reset links;
-// purchases: purchase records kept for accounting after an account is deleted.
-for (const k of ['users', 'sessions', 'ledger', 'favorites', 'signups', 'resets', 'purchases']) state[k] = state[k] || [];
 
 // Behind a reverse proxy (Render, Fly, Nginx...) set TRUST_PROXY (for example 1) so rate limits
 // see the visitor's IP instead of the proxy's, and HTTPS is detected for HSTS.
@@ -118,31 +115,36 @@ async function checkPw(pw, stored) {
 // Unknown emails still cost one scrypt, so response time does not reveal who has an account.
 const DUMMY_HASH = crypto.randomBytes(16).toString('hex') + ':' + '00'.repeat(64);
 
-// Sessions: only a SHA-256 of each token is stored, so a leaked db.json cannot sign anyone in.
-let migrated = false;
-for (const s of state.sessions) if (s.token) { s.tokenHash = sha256(s.token); delete s.token; migrated = true; }
-if (migrated) save();
-// Drops expired sessions, sign-up and reset links, and purchase records past their retention.
+// Tables: users; sessions (only a SHA-256 of each token, so a leaked database cannot sign anyone
+// in); signups (sign-ups waiting for the email link); resets (password reset links); ledger
+// (credit history); favorites; purchases (purchase records kept after an account is deleted);
+// hits (rate limits). Rows of the current user are always read fresh: another process may have
+// changed them.
+const exists = (text, ...p) => !!db.one(text, ...p);
+// A credit history row; purchase details are stored as JSON.
+const ledgerRow = ({ purchase, ...l }) => (purchase ? { ...l, purchase: JSON.parse(purchase) } : l);
+// Drops expired sessions, sign-up and reset links, purchase records past their retention and old
+// rate-limit hits (the longest window is a day).
 function prune() {
   const now = Date.now();
-  let changed = false;
-  const keep = (k, fresh) => { const n = state[k].length; state[k] = state[k].filter(fresh); changed = changed || state[k].length !== n; };
-  keep('sessions', (s) => now - s.at < SESSION_MS);
-  keep('signups', (s) => now - s.at < SIGNUP_MS);
-  keep('resets', (r) => now - r.at < RESET_MS);
-  keep('purchases', (p) => now - p.at < PURCHASE_KEEP_MS);
-  return changed;
+  db.run('DELETE FROM sessions WHERE at <= ?', now - SESSION_MS);
+  db.run('DELETE FROM signups WHERE at <= ?', now - SIGNUP_MS);
+  db.run('DELETE FROM resets WHERE at <= ?', now - RESET_MS);
+  db.run('DELETE FROM purchases WHERE at <= ?', now - PURCHASE_KEEP_MS);
+  db.run('DELETE FROM hits WHERE at <= ?', now - 86400000);
+}
+// Makes room for one more row of this owner: drops the oldest beyond max - 1. Call inside db.tx.
+function makeRoom(table, key, owner, value, max) {
+  const rows = db.all(`SELECT ${key} AS k FROM ${table} WHERE ${owner} = ? ORDER BY at, rowid`, value);
+  for (const r of rows.slice(0, Math.max(0, rows.length - max + 1))) db.run(`DELETE FROM ${table} WHERE ${key} = ?`, r.k);
 }
 function newSession(user) {
   prune();
-  const mine = state.sessions.filter((s) => s.userId === user.id).sort((a, b) => a.at - b.at);
-  if (mine.length >= MAX_SESSIONS_PER_USER) {
-    const drop = new Set(mine.slice(0, mine.length - MAX_SESSIONS_PER_USER + 1));
-    state.sessions = state.sessions.filter((s) => !drop.has(s));
-  }
   const token = newToken();
-  state.sessions.push({ tokenHash: sha256(token), userId: user.id, at: Date.now() });
-  save();
+  db.tx(() => {
+    makeRoom('sessions', 'tokenHash', 'userId', user.id, MAX_SESSIONS_PER_USER);
+    db.insert('sessions', { tokenHash: sha256(token), userId: user.id, at: Date.now() });
+  });
   return token;
 }
 const pub = (u) => ({ id: u.id, email: u.email, credits: u.credits, language: u.language, tone: u.tone, uiLang: u.uiLang || 'en', voice: u.voice || '' });
@@ -182,28 +184,15 @@ function signIn(req, res, user) {
 function auth(req, res, next) {
   const token = sessionToken(req);
   const h = token && sha256(token);
-  const s = h && state.sessions.find((x) => x.tokenHash === h && Date.now() - x.at < SESSION_MS);
-  const user = s && state.users.find((u) => u.id === s.userId);
+  const s = h && db.one('SELECT * FROM sessions WHERE tokenHash = ? AND at > ?', h, Date.now() - SESSION_MS);
+  const user = s && db.one('SELECT * FROM users WHERE id = ?', s.userId);
   if (!user) return res.status(401).json({ error: 'Not signed in', code: 'not_signed_in' });
   req.user = user; req.session = s; req.token = token;
   next();
 }
 
-// Simple per-key throttle: max n hits per windowMs (record=false only checks). Old keys are
-// swept so the map cannot grow forever.
-const hits = new Map();
-function throttle(key, n, windowMs, record = true) {
-  const now = Date.now();
-  const arr = (hits.get(key) || []).filter((t) => now - t < windowMs);
-  if (arr.length >= n) { hits.set(key, arr); return true; }
-  if (record) { arr.push(now); hits.set(key, arr); }
-  return false;
-}
-setInterval(() => {
-  const now = Date.now();
-  for (const [k, arr] of hits) if (!arr.length || now - arr[arr.length - 1] > 86400000) hits.delete(k);
-  if (prune()) save();
-}, 10 * 60000).unref();
+// throttle(key, n, windowMs) comes from lib/db.js: the limits hold across all server processes.
+setInterval(prune, 10 * 60000).unref();
 
 function ageFrom(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(typeof iso === 'string' ? iso : '');
@@ -239,13 +228,10 @@ function sendMail(to, lang, kind, token) {
 // requested for your address cannot sign you into an account whose password they know.
 function startSignup({ email, pass, uiLang, adultConfirmedAt, termsAcceptedAt }) {
   const token = newToken(), now = Date.now();
-  const mine = state.signups.filter((s) => s.email === email);
-  if (mine.length >= MAX_LINKS_PER_ADDRESS) {
-    const drop = new Set(mine.slice(0, mine.length - MAX_LINKS_PER_ADDRESS + 1));
-    state.signups = state.signups.filter((s) => !drop.has(s));
-  }
-  state.signups.push({ id: id('sgn'), tokenHash: sha256(token), email, pass, uiLang, adultConfirmedAt: adultConfirmedAt || now, termsAcceptedAt: termsAcceptedAt || now, at: now, tries: 0 });
-  save();
+  db.tx(() => {
+    makeRoom('signups', 'id', 'email', email, MAX_LINKS_PER_ADDRESS);
+    db.insert('signups', { id: id('sgn'), tokenHash: sha256(token), email, pass, uiLang, adultConfirmedAt: adultConfirmedAt || now, termsAcceptedAt: termsAcceptedAt || now, at: now, tries: 0 });
+  });
   sendMail(email, uiLang, 'verify', token);
 }
 const IMAGE_MAGIC = {
@@ -273,7 +259,7 @@ app.post('/api/register', wrap(async (req, res) => {
   const uiLang = own(cfg.uiLangs, b.uiLang) ? b.uiLang : 'en';
   const pass = await hashPw(pw); // also for a known address, so both take the same time
   // Date of birth is checked and then discarded; we only keep the fact that the person confirmed they are an adult.
-  const user = state.users.find((u) => u.email === email);
+  const user = db.one('SELECT uiLang FROM users WHERE email = ?', email);
   if (user) sendMail(email, user.uiLang || 'en', 'exists'); // tells the owner; changes nothing
   else startSignup({ email, pass, uiLang });
   // The same answer either way, so the form does not reveal who has an account.
@@ -285,21 +271,27 @@ app.post('/api/verify', wrap(async (req, res) => {
   if (throttle('verify' + req.ip, 30, 900000)) throw tooMany();
   const b = body(req);
   const pw = passwordFrom(b);
-  const s = isToken(b.token) && state.signups.find((x) => x.tokenHash === sha256(b.token) && Date.now() - x.at < SIGNUP_MS);
+  const s = isToken(b.token) && db.one('SELECT * FROM signups WHERE tokenHash = ? AND at > ?', sha256(b.token), Date.now() - SIGNUP_MS);
   if (!s) throw badLink();
   if (pw.length > 200 || !(await checkPw(pw, s.pass))) {
-    if (++s.tries >= 5) state.signups = state.signups.filter((x) => x !== s); // five wrong passwords end the link
-    save();
+    db.tx(() => {
+      db.run('UPDATE signups SET tries = tries + 1 WHERE id = ?', s.id);
+      db.run('DELETE FROM signups WHERE id = ? AND tries >= 5', s.id); // five wrong passwords end the link
+    });
     throw bad('Wrong password', 403, 'wrong_password');
   }
-  // The link may have been used (or the address confirmed with another link) while we checked.
-  if (!state.signups.includes(s) || state.users.some((u) => u.email === s.email)) throw badLink();
   const now = Date.now();
   const language = cfg.languages.includes(cfg.uiLangs[s.uiLang]) ? cfg.uiLangs[s.uiLang] : 'English';
   const user = { id: id('usr'), email: s.email, pass: s.pass, credits: cfg.signupCredits, language, tone: 'flirty', uiLang: s.uiLang, adultConfirmedAt: s.adultConfirmedAt, termsAcceptedAt: s.termsAcceptedAt, emailVerifiedAt: now, createdAt: now };
-  state.users.push(user);
-  state.signups = state.signups.filter((x) => x.email !== s.email); // other links for this address stop working
-  state.ledger.push({ id: id('led'), userId: user.id, delta: cfg.signupCredits, reason: 'signup bonus', at: now });
+  const created = db.tx(() => {
+    // The link may have been used (or the address confirmed with another link) while we checked.
+    if (!exists('SELECT 1 FROM signups WHERE id = ?', s.id) || exists('SELECT 1 FROM users WHERE email = ?', s.email)) return false;
+    db.insert('users', user);
+    db.run('DELETE FROM signups WHERE email = ?', s.email); // other links for this address stop working
+    db.insert('ledger', { id: id('led'), userId: user.id, delta: cfg.signupCredits, reason: 'signup bonus', at: now });
+    return true;
+  });
+  if (!created) throw badLink();
   signIn(req, res, user);
 }));
 
@@ -308,15 +300,15 @@ app.post('/api/login', wrap(async (req, res) => {
   const email = emailFrom(b).slice(0, 200);
   if (throttle('login-ip' + req.ip, 50, 900000) || throttle('login' + req.ip + email, 10, 900000)) throw tooMany();
   const pw = passwordFrom(b);
-  const user = state.users.find((u) => u.email === email);
+  const user = db.one('SELECT * FROM users WHERE email = ?', email);
   // No account yet: check against the newest sign-up for this address that was never confirmed.
-  const pending = user ? null : state.signups.filter((s) => s.email === email && Date.now() - s.at < SIGNUP_MS).pop();
+  const pending = user ? null : db.one('SELECT * FROM signups WHERE email = ? AND at > ? ORDER BY at DESC, rowid DESC LIMIT 1', email, Date.now() - SIGNUP_MS);
   const ok = await checkPw(pw.length <= 200 ? pw : '', user ? user.pass : pending ? pending.pass : DUMMY_HASH);
   if (!ok || pw.length > 200 || !(user || pending)) throw bad('Wrong email or password', 401, 'bad_login');
   if (!user) {
     // The right password, but the email was never confirmed: send a fresh link. Only someone who
     // knows the password learns this.
-    if (!state.users.some((u) => u.email === email)) startSignup(pending);
+    if (!exists('SELECT 1 FROM users WHERE email = ?', email)) startSignup(pending);
     throw bad('Please confirm your email first. We sent you a new link.', 403, 'unverified');
   }
   signIn(req, res, user);
@@ -325,11 +317,7 @@ app.post('/api/login', wrap(async (req, res) => {
 // Ends this session on the server and removes the cookie (works with an expired session too).
 app.post('/api/logout', (req, res) => {
   const token = sessionToken(req);
-  if (token) {
-    const h = sha256(token);
-    state.sessions = state.sessions.filter((s) => s.tokenHash !== h);
-    save();
-  }
+  if (token) db.run('DELETE FROM sessions WHERE tokenHash = ?', sha256(token));
   clearSessionCookie(req, res);
   res.json({ ok: true });
 });
@@ -339,13 +327,13 @@ app.post('/api/password/forgot', wrap(async (req, res) => {
   if (throttle('forgot' + req.ip, 10, 900000)) throw tooMany();
   const email = emailFrom(body(req));
   if (email.length > 120 || !EMAIL_RE.test(email)) throw bad('Valid email required', 400, 'bad_email');
-  const user = state.users.find((u) => u.email === email);
+  const user = db.one('SELECT id, uiLang FROM users WHERE email = ?', email);
   if (user) {
     const token = newToken();
-    const mine = state.resets.filter((r) => r.userId === user.id);
-    if (mine.length >= MAX_LINKS_PER_ADDRESS) state.resets = state.resets.filter((r) => r !== mine[0]);
-    state.resets.push({ tokenHash: sha256(token), userId: user.id, at: Date.now() });
-    save();
+    db.tx(() => {
+      makeRoom('resets', 'tokenHash', 'userId', user.id, MAX_LINKS_PER_ADDRESS);
+      db.insert('resets', { tokenHash: sha256(token), userId: user.id, at: Date.now() });
+    });
     sendMail(email, user.uiLang || 'en', 'reset', token);
   }
   res.status(202).json({ ok: true });
@@ -355,17 +343,21 @@ app.post('/api/password/forgot', wrap(async (req, res) => {
 app.post('/api/password/reset', wrap(async (req, res) => {
   if (throttle('reset' + req.ip, 30, 900000)) throw tooMany();
   const b = body(req);
-  const r = isToken(b.token) && state.resets.find((x) => x.tokenHash === sha256(b.token) && Date.now() - x.at < RESET_MS);
-  const user = r && state.users.find((u) => u.id === r.userId);
+  const r = isToken(b.token) && db.one('SELECT * FROM resets WHERE tokenHash = ? AND at > ?', sha256(b.token), Date.now() - RESET_MS);
+  const user = r && db.one('SELECT * FROM users WHERE id = ?', r.userId);
   if (!user) throw badLink();
   const pw = passwordFrom(b);
   checkNewPassword(pw);
   const pass = await hashPw(pw);
-  if (!state.resets.includes(r) || !state.users.includes(user)) throw badLink(); // used while we hashed
-  user.pass = pass;
-  state.resets = state.resets.filter((x) => x.userId !== user.id); // each link works once
-  state.sessions = state.sessions.filter((s) => s.userId !== user.id);
-  signIn(req, res, user);
+  const done = db.tx(() => {
+    if (!exists('SELECT 1 FROM resets WHERE tokenHash = ?', r.tokenHash) || !exists('SELECT 1 FROM users WHERE id = ?', user.id)) return false; // used while we hashed
+    db.run('UPDATE users SET pass = ? WHERE id = ?', pass, user.id);
+    db.run('DELETE FROM resets WHERE userId = ?', user.id); // each link works once
+    db.run('DELETE FROM sessions WHERE userId = ?', user.id);
+    return true;
+  });
+  if (!done) throw badLink();
+  signIn(req, res, { ...user, pass });
 }));
 
 // ---------- authed ----------
@@ -387,11 +379,14 @@ app.post('/api/me/password', wrap(async (req, res) => {
   checkNewPassword(pw);
   if (current.length > 200 || !(await checkPw(current, req.user.pass))) throw bad('Wrong password', 403, 'wrong_password');
   const pass = await hashPw(pw);
-  if (!state.users.includes(req.user)) throw bad('Not signed in', 401, 'not_signed_in'); // deleted meanwhile
-  req.user.pass = pass;
-  state.resets = state.resets.filter((x) => x.userId !== req.user.id);
-  state.sessions = state.sessions.filter((s) => s.userId !== req.user.id || s === req.session);
-  save();
+  const done = db.tx(() => {
+    if (!exists('SELECT 1 FROM users WHERE id = ?', req.user.id)) return false; // deleted meanwhile
+    db.run('UPDATE users SET pass = ? WHERE id = ?', pass, req.user.id);
+    db.run('DELETE FROM resets WHERE userId = ?', req.user.id);
+    db.run('DELETE FROM sessions WHERE userId = ? AND tokenHash != ?', req.user.id, req.session.tokenHash);
+    return true;
+  });
+  if (!done) throw bad('Not signed in', 401, 'not_signed_in');
   sendMail(req.user.email, req.user.uiLang || 'en', 'changed');
   res.json({ ok: true });
 }));
@@ -402,25 +397,26 @@ app.patch('/api/me', wrap(async (req, res) => {
   if (b.uiLang !== undefined && !own(cfg.uiLangs, b.uiLang)) throw bad('Unknown interface language');
   if (b.voice !== undefined && typeof b.voice !== 'string') throw bad('Invalid voice samples');
   // Validate everything first, then apply, so a bad field does not leave a half-saved change.
-  if (b.language !== undefined) req.user.language = b.language;
-  if (b.tone !== undefined) req.user.tone = b.tone;
-  if (b.uiLang !== undefined) req.user.uiLang = b.uiLang;
-  if (b.voice !== undefined) req.user.voice = clean(b.voice, 1500); // the user's own past messages, used only to match their style
-  save();
-  res.json(pub(req.user));
+  const f = {};
+  if (b.language !== undefined) f.language = b.language;
+  if (b.tone !== undefined) f.tone = b.tone;
+  if (b.uiLang !== undefined) f.uiLang = b.uiLang;
+  if (b.voice !== undefined) f.voice = clean(b.voice, 1500); // the user's own past messages, used only to match their style
+  db.update('users', req.user.id, f);
+  res.json(pub({ ...req.user, ...f }));
 }));
 
 // Data export (GDPR right of access / portability). Everything we hold about the user except the password hash.
 app.get('/api/me/export', (req, res) => {
   const { pass, ...account } = req.user;
-  const mine = (list) => list.filter((x) => x.userId === req.user.id);
+  const uid = req.user.id;
   res.set('Content-Disposition', 'attachment; filename="flirtuoso-my-data.json"');
   res.json({
     exportedAt: new Date().toISOString(),
     account,
-    sessions: mine(state.sessions).map((s) => ({ signedInAt: new Date(s.at).toISOString() })),
-    favorites: mine(state.favorites).map(({ userId, ...f }) => f),
-    ledger: mine(state.ledger).map(({ userId, ...l }) => l),
+    sessions: db.all('SELECT at FROM sessions WHERE userId = ? ORDER BY at', uid).map((s) => ({ signedInAt: new Date(s.at).toISOString() })),
+    favorites: db.all('SELECT id, text, at FROM favorites WHERE userId = ? ORDER BY rowid', uid),
+    ledger: db.all('SELECT * FROM ledger WHERE userId = ? ORDER BY rowid', uid).map(ledgerRow).map(({ userId, ...l }) => l),
   });
 });
 
@@ -458,37 +454,37 @@ app.post('/api/generate', bigJson, wrap(async (req, res) => {
     if (r.refused) throw r.reason ? bad(r.reason, 422) : bad('This request cannot be helped with.', 422, 'refused');
     return r;
   });
-  res.json({ ...result, credits: req.user.credits });
+  res.json({ ...result, credits: balance(req.user) });
 }));
 
 // Favorites
-app.get('/api/favorites', (req, res) => res.json(state.favorites.filter((f) => f.userId === req.user.id).reverse()));
+app.get('/api/favorites', (req, res) => res.json(db.all('SELECT * FROM favorites WHERE userId = ? ORDER BY rowid DESC', req.user.id)));
 app.post('/api/favorites', wrap(async (req, res) => {
   const text = clean(body(req).text, 400);
   if (!text) throw bad('Nothing to save');
-  if (state.favorites.filter((f) => f.userId === req.user.id).length >= 200) throw bad('Favorites are full (200)', 400, 'favorites_full');
   const f = { id: id('fav'), userId: req.user.id, text, at: Date.now() };
-  state.favorites.push(f);
-  save();
+  const saved = db.tx(() => {
+    if (db.one('SELECT COUNT(*) AS c FROM favorites WHERE userId = ?', req.user.id).c >= 200) return false;
+    db.insert('favorites', f);
+    return true;
+  });
+  if (!saved) throw bad('Favorites are full (200)', 400, 'favorites_full');
   res.json(f);
 }));
 app.delete('/api/favorites/:id', wrap(async (req, res) => {
-  const i = state.favorites.findIndex((f) => f.id === req.params.id && f.userId === req.user.id);
-  if (i < 0) throw bad('Not found', 404, 'not_found');
-  state.favorites.splice(i, 1);
-  save();
+  if (!db.run('DELETE FROM favorites WHERE id = ? AND userId = ?', String(req.params.id), req.user.id).changes) throw bad('Not found', 404, 'not_found');
   res.json({ ok: true });
 }));
 
 // Credits
-app.get('/api/ledger', (req, res) => res.json(state.ledger.filter((l) => l.userId === req.user.id).slice(-50).reverse()));
+app.get('/api/ledger', (req, res) => res.json(db.all('SELECT * FROM ledger WHERE userId = ? ORDER BY rowid DESC LIMIT 50', req.user.id).map(ledgerRow)));
 app.post('/api/billing/checkout', wrap(async (req, res) => {
   const pack = cfg.packs.find((p) => p.id === body(req).packId);
   if (!pack) throw bad('Unknown pack');
   if (STRIPE) throw bad('Live payments are not wired yet', 501, 'billing_off');
   if (!MOCK_BILLING) throw bad('Buying credits is not available yet', 503, 'billing_off');
   credit(req.user, pack.credits, 'mock purchase ' + pack.id, { purchase: { pack: pack.id, price: pack.price, currency: 'EUR', mock: true } });
-  res.json({ mock: true, credits: req.user.credits });
+  res.json({ mock: true, credits: balance(req.user) });
 }));
 
 // Account deletion (own data only). Asks for the password, so a stolen token alone cannot delete the account.
@@ -499,12 +495,14 @@ app.delete('/api/me', wrap(async (req, res) => {
   const uid = req.user.id, email = req.user.email, now = Date.now();
   // Tax law requires keeping purchase records: they stay (cfg.purchaseRecordYears), without the
   // email address or account id. Everything else of this user is removed.
-  for (const l of state.ledger) {
-    if (l.userId === uid && l.purchase) state.purchases.push({ id: l.id, at: l.at, credits: l.delta, ...l.purchase, accountDeletedAt: now });
-  }
-  for (const k of ['users', 'sessions', 'ledger', 'favorites', 'resets']) state[k] = state[k].filter((x) => (k === 'users' ? x.id : x.userId) !== uid);
-  state.signups = state.signups.filter((x) => x.email !== email);
-  save();
+  db.tx(() => {
+    for (const l of db.all('SELECT * FROM ledger WHERE userId = ? AND purchase IS NOT NULL', uid)) {
+      db.insert('purchases', { id: l.id, at: l.at, credits: l.delta, data: l.purchase, accountDeletedAt: now });
+    }
+    for (const t of ['sessions', 'ledger', 'favorites', 'resets']) db.run(`DELETE FROM ${t} WHERE userId = ?`, uid);
+    db.run('DELETE FROM users WHERE id = ?', uid);
+    db.run('DELETE FROM signups WHERE email = ?', email);
+  });
   clearSessionCookie(req, res);
   res.json({ ok: true });
 }));
@@ -521,9 +519,9 @@ if (require.main === module) {
   const server = app.listen(PORT, () => console.log(`Flirtuoso on http://localhost:${PORT}` + (ai.MOCK ? ' (AI mock mode)' : ` (AI: ${ai.MODEL})`) + (MOCK_BILLING ? ' (test purchases on)' : '') + (mail.MODE ? ` (${mail.MODE})` : '')));
   if (PROD && !process.env.TRUST_PROXY) console.warn('Warning: TRUST_PROXY is not set. Behind a proxy, every visitor shares one rate limit.');
   if (PROD && !process.env.SMTP_URL) console.warn('Warning: SMTP_URL is not set. Sign-up and password reset emails are not sent, so nobody can sign up.');
-  if (PROD && !process.env.DB_FILE) console.warn('Warning: DB_FILE is not set, so all accounts are stored inside the app folder (data/db.json). On many hosts a redeploy replaces that folder: set DB_FILE to a path outside it.');
+  if (PROD && !process.env.DB_FILE) console.warn('Warning: DB_FILE is not set, so all accounts are stored inside the app folder (data/flirtuoso.db). On many hosts a redeploy replaces that folder: set DB_FILE to a path outside it.');
   if (PROD && !process.env.PUBLIC_URL) console.warn('Warning: PUBLIC_URL is not set (for example https://flirtuoso.app). Emails cannot contain links, and behind an HTTPS proxy the site\'s own requests may be refused.');
-  const stop = () => { server.close(); flush(); process.exit(0); };
+  const stop = () => { server.close(); db.close(); process.exit(0); };
   for (const s of ['SIGINT', 'SIGTERM']) process.on(s, stop);
 }
 module.exports = app;

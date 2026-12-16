@@ -35,7 +35,7 @@ fake.listen(0, '127.0.0.1', () => {
   delete process.env.ANTHROPIC_MODEL;
   delete process.env.ALLOW_MOCK_BILLING;
   const tmp = path.join(os.tmpdir(), 'flirtuoso-ai-test-' + process.pid + '-' + Date.now());
-  process.env.DB_FILE = tmp + '.json';
+  process.env.DB_FILE = tmp + '.db';
   process.env.MAIL_FILE = tmp + '.mail';
   const app = require('../server');
 

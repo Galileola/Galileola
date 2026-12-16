@@ -16,7 +16,7 @@ AI dating assistant (same idea as Flirtist.ai, original code and branding). Adul
     npm start        # http://localhost:3000
     npm test         # static checks, API smoke test, AI path against a fake Anthropic API
 
-Needs Node 20 or newer. No keys = test mode (placeholder text). Set `ANTHROPIC_API_KEY` for real suggestions.
+Needs Node 22.13 or newer (it uses Node's built-in SQLite). No keys = test mode (placeholder text). Set `ANTHROPIC_API_KEY` for real suggestions.
 Without `SMTP_URL`, emails (sign-up links, password resets) are printed in the server console, so you can open the links while developing.
 
 ## Settings (environment variables)
@@ -32,7 +32,7 @@ Without `SMTP_URL`, emails (sign-up links, password resets) are printed in the s
 | `MAIL_FILE` | Tests only: write emails to this file (one JSON line each) instead of sending them. |
 | `NODE_ENV` | `production` makes the session cookie HTTPS-only (`__Host-` cookie), so the site must be served over HTTPS. |
 | `TRUST_PROXY` | Set when running behind a proxy or platform load balancer (usually `1`). Without it every visitor shares one rate limit and HSTS is never sent. |
-| `DB_FILE` | Where the JSON store lives, default `data/db.json` (written with owner-only permissions). In production put it outside the app folder (for example `/home/USER/flirtuoso-data/db.json`), because a redeploy can replace the app folder. |
+| `DB_FILE` | The SQLite database file, default `data/flirtuoso.db` (owner-only permissions). Several server processes can share it, as on Hostinger, where LiteSpeed starts more than one. In production put it outside the app folder (for example `/home/USER/flirtuoso-data/flirtuoso.db`), because a redeploy replaces the app folder. Back it up with `sqlite3 flirtuoso.db ".backup copy.db"` or by copying it while the app is stopped. |
 | `STRIPE_SECRET_KEY` | Reserved for real payments (not wired yet: checkout answers 501). |
 | `ALLOW_MOCK_BILLING` | `1` lets the free test "Buy" buttons work even with a real AI key. Only for a private test: anyone could add credits for free. |
 
@@ -66,4 +66,4 @@ Free test purchases are on only while the AI is in test mode (or with `ALLOW_MOC
 - Set `PUBLIC_URL`, `SMTP_URL` and `MAIL_FROM` (with SPF/DKIM), and serve the site over HTTPS
 - Check `purchaseRecordYears` against your country's accounting law (Estonia: 7 years; Finland: 6 years for receipts)
 - Email confirmation stops mass sign-ups with made-up addresses, not with disposable inboxes; if free credits get farmed, block disposable email domains or ask for a phone number
-- Move the JSON store to Postgres before many users (the JSON store is single-process only, and now refuses a second process)
+- SQLite is fine for one server with several processes; move to Postgres when the app needs more than one server

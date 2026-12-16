@@ -56,14 +56,14 @@ What was found in the uploaded version, what changed, and what is still open. Ev
 3. **The login token is in an httpOnly cookie,** not `localStorage`: scripts on the page cannot read it, so even an injected script could not steal it. The cookie is `SameSite=Strict`, uses the `__Host-` prefix on HTTPS, and is never in a response body. CSRF protection: every changing request needs the `X-Flirtuoso: 1` header (a form or script on another site cannot send it without CORS, which is never allowed), and a foreign `Origin` is refused. Browsers signed in with the old version stay signed in: their token moves into the cookie once.
 4. **Password reset and change.** "Forgot your password?" emails a one-time link (1 hour). Settings has "Change password" (needs the current one). Both sign out every other device; a change also emails the owner.
 5. **Purchase records survive account deletion,** without the email address or account id, for `purchaseRecordYears` (config, default 7). Everything else is still deleted. Purchases now record pack, price and currency.
-6. **A second server on the same data file refuses to start.** Two processes would silently overwrite each other's changes; now a lock file prevents it (a leftover lock from a crash is taken over).
+6. **Several server processes can share the data.** Two processes on one JSON file would silently overwrite each other's changes. The first fix (a lock file that refused a second process) broke on Hostinger, where LiteSpeed starts several Node processes per site: all but one crashed and visitors got 503 errors. The store is now SQLite (Node's built-in `node:sqlite`): every check-and-change runs in one transaction, credits are debited with one SQL statement, and rate limits are shared by all processes. Tested with four processes writing to one file at once: nothing lost.
 
 Also in this round:
 - Emails cannot be used to flood an inbox: at most 5 per address per hour, and 10 sign-ups per IP per hour. Each sign-up email holds only fixed text and the link, nothing the person signing up typed.
 - Email links come from `PUBLIC_URL`, never from the request's `Host` header (otherwise an attacker could get reset links pointing at their own site).
 - Addresses with commas, quotes, spaces or angle brackets are refused, and the mailer gets an address object, so an "address" can never turn into several recipients.
 - Emails in en/et/ru/fi (the language chosen at sign-up); the default message language follows the interface language.
-- New tests: the whole sign-up, reset and change flows (via `MAIL_FILE`), cookie flags, CSRF, the "someone else's link" case, link expiry after 5 wrong passwords, the email limit, purchase records, and the second-process lock. A browser run (Estonian UI) went through sign-up on one device and confirmation on another, a password change signing out the other device, a reset, reuse of a reset link, the old-token move, and a sign-up with a registered address; there were no console or CSP errors.
+- New tests: the whole sign-up, reset and change flows (via `MAIL_FILE`), cookie flags, CSRF, the "someone else's link" case, link expiry after 5 wrong passwords, the email limit, purchase records, and a second process writing to the same database. A browser run (Estonian UI) went through sign-up on one device and confirmation on another, a password change signing out the other device, a reset, reuse of a reset link, the old-token move, and a sign-up with a registered address; there were no console or CSP errors.
 
 To know when deploying this version:
 - Set `PUBLIC_URL`, `SMTP_URL` and `MAIL_FROM` (with SPF/DKIM). Without SMTP nobody can finish signing up in production; the server warns at start.
@@ -74,6 +74,6 @@ To know when deploying this version:
 ## Still open
 
 - Email confirmation stops invented addresses, not disposable inboxes. If free credits get farmed, block disposable email domains or ask for a phone number.
-- JSON store: one process only (now enforced). Move to Postgres before many users.
+- SQLite: fine for one server (several processes). Move to Postgres if the app ever runs on several servers.
 - Age is self-declared. The legal pages are drafts, and the et/ru/fi text (interface, error messages and now the emails) needs a native speaker's review.
 - Tested against a fake Anthropic API and with emails written to a file, not with a real API key or a real SMTP server. After deploying, run one real AI request and one real sign-up.

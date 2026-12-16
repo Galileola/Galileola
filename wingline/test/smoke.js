@@ -6,21 +6,20 @@ const assert = require('assert');
 const { spawnSync } = require('child_process');
 const { client, mailsTo, lastMail, linkToken, signup, yearsAgo } = require('./client');
 
-// Seed a database the way the old version wrote it (raw session token), to test the migration.
 const tmp = path.join(os.tmpdir(), 'flirtuoso-test-' + process.pid + '-' + Date.now());
-process.env.DB_FILE = tmp + '.json';
+process.env.DB_FILE = tmp + '.db';
 process.env.MAIL_FILE = tmp + '.mail';
 const MAIL = process.env.MAIL_FILE;
-const OLD_TOKEN = crypto.randomBytes(32).toString('hex');
-const oldSalt = 'abcd';
-fs.writeFileSync(process.env.DB_FILE, JSON.stringify({
-  users: [{ id: 'usr_old', email: 'old@b.co', pass: oldSalt + ':' + crypto.scryptSync('oldpassword1', oldSalt, 64).toString('hex'), credits: 3, language: 'English', tone: 'cool', adultConfirmedAt: 1, createdAt: 1 }],
-  sessions: [{ token: OLD_TOKEN, userId: 'usr_old', at: Date.now() }],
-  ledger: [], favorites: [],
-}));
 
 const app = require('../server');
-const { state } = require('../lib/db');
+const db = require('../lib/db');
+const rows = (table) => db.all(`SELECT * FROM ${table}`);
+
+// An account from an older app version that kept its session token in localStorage.
+const OLD_TOKEN = crypto.randomBytes(32).toString('hex');
+const oldSalt = 'abcd';
+db.insert('users', { id: 'usr_old', email: 'old@b.co', pass: oldSalt + ':' + crypto.scryptSync('oldpassword1', oldSalt, 64).toString('hex'), credits: 3, language: 'English', tone: 'cool', adultConfirmedAt: 1, createdAt: 1 });
+db.insert('sessions', { tokenHash: crypto.createHash('sha256').update(OLD_TOKEN).digest('hex'), userId: 'usr_old', at: Date.now() });
 
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
@@ -35,15 +34,17 @@ const srv = app.listen(0, async () => {
     assert.strictEqual(cfg.billing, true, 'test purchases allowed while the AI is in mock mode');
     assert.strictEqual(cfg.mock.mail, true, 'no SMTP: emails are in test mode');
 
-    // a second server on the same data file refuses to start (it would overwrite changes)
-    const second = spawnSync(process.execPath, ['-e', "require('./lib/db')"], { cwd: path.join(__dirname, '..'), env: process.env, encoding: 'utf8' });
-    assert.notStrictEqual(second.status, 0, 'second process must not start');
-    assert(/in use by another Flirtuoso process/.test(second.stderr), second.stderr);
+    // a second process on the same data file (hosts like Hostinger run several): its change is
+    // seen by this server at once, and nothing is lost
+    const second = spawnSync(process.execPath, ['-e', "require('./lib/credits').credit({ id: 'usr_old' }, 5, 'from another process')"], { cwd: path.join(__dirname, '..'), env: process.env, encoding: 'utf8' });
+    assert.strictEqual(second.status, 0, second.stderr);
 
-    // old raw-token sessions still work, are stored hashed after start-up, and move into the cookie
+    // an old localStorage token still works and moves into the cookie
     c.bearer = OLD_TOKEN;
-    assert.strictEqual((await call('GET', '/api/me')).email, 'old@b.co');
-    assert(!JSON.stringify(state.sessions).includes(OLD_TOKEN), 'old raw token migrated to a hash');
+    const old = await call('GET', '/api/me');
+    assert.strictEqual(old.email, 'old@b.co');
+    assert.strictEqual(old.credits, 8, 'credits added by the other process are visible');
+    assert(!JSON.stringify(rows('sessions')).includes(OLD_TOKEN), 'tokens are stored hashed');
     await call('POST', '/api/session/cookie');
     c.bearer = '';
     assert(c.cookie, 'cookie set from the old token');
@@ -85,12 +86,12 @@ const srv = app.listen(0, async () => {
     const r0 = await call('POST', '/api/register', reg({ uiLang: 'et' }), 202);
     assert.deepStrictEqual(r0, { ok: true });
     assert(!c.cookie, 'no session before the email is confirmed');
-    assert(!state.users.some((u) => u.email === 'a@b.co'), 'no account before the email is confirmed');
-    assert(!JSON.stringify(state.signups).includes(yearsAgo(25)), 'date of birth is not stored');
+    assert(!rows('users').some((u) => u.email === 'a@b.co'), 'no account before the email is confirmed');
+    assert(!JSON.stringify(rows('signups')).includes(yearsAgo(25)), 'date of birth is not stored');
     const firstLink = linkToken(lastMail(MAIL, 'a@b.co'), 'verify');
     assert(firstLink, 'verification email sent');
     assert(/Kinnita/.test(lastMail(MAIL, 'a@b.co').subject), 'email in the interface language chosen at sign-up');
-    assert(!JSON.stringify(state.signups).includes(firstLink), 'only a hash of the link token is stored');
+    assert(!JSON.stringify(rows('signups')).includes(firstLink), 'only a hash of the link token is stored');
 
     // signing in before confirming: wrong password says nothing; right password sends a new link
     assert.strictEqual((await call('POST', '/api/login', { email: 'a@b.co', password: 'wrong-pass' }, 401)).code, 'bad_login');
@@ -108,7 +109,7 @@ const srv = app.listen(0, async () => {
     assert.strictEqual(r1.user.credits, 10, 'free credits once confirmed');
     assert.strictEqual(r1.user.uiLang, 'et');
     assert.strictEqual(r1.user.language, 'Estonian', 'message language follows the interface language');
-    assert(!JSON.stringify(state.sessions).includes(c.cookie.split('=')[1]), 'session tokens are stored hashed');
+    assert(!JSON.stringify(rows('sessions')).includes(c.cookie.split('=')[1]), 'session tokens are stored hashed');
     const myCookie = c.cookie;
     c.cookie = '';
     assert.strictEqual((await call('POST', '/api/verify', { token: secondLink, password: 'longenough1' }, 400)).code, 'bad_link', 'other links stop working');
@@ -256,12 +257,12 @@ const srv = app.listen(0, async () => {
     assert.strictEqual(c.cookie, '', 'cookie removed');
     c.cookie = myCookie;
     await call('GET', '/api/me', null, 401);
-    assert(!state.users.some((u) => u.email === 'a@b.co') && !state.favorites.some((x) => x.id === f.id));
-    assert(!state.ledger.some((l) => l.userId === r1.user.id));
-    const kept = state.purchases.filter((p) => p.pack === 'pack50');
+    assert(!rows('users').some((u) => u.email === 'a@b.co') && !rows('favorites').some((x) => x.id === f.id));
+    assert(!rows('ledger').some((l) => l.userId === r1.user.id) && !rows('sessions').some((s) => s.userId === r1.user.id));
+    const kept = rows('purchases').map((p) => ({ ...p, ...JSON.parse(p.data) })).filter((p) => p.pack === 'pack50');
     assert.strictEqual(kept.length, 1, 'purchase record kept for accounting');
     assert(kept[0].credits === 50 && kept[0].price === 4.99 && kept[0].accountDeletedAt);
-    assert(!JSON.stringify(state.purchases).includes('a@b.co') && !JSON.stringify(state.purchases).includes(r1.user.id), 'without email or account id');
+    assert(!JSON.stringify(rows('purchases')).includes('a@b.co') && !JSON.stringify(rows('purchases')).includes(r1.user.id), 'without email or account id');
 
     console.log('SMOKE OK');
     srv.close(); process.exit(0);

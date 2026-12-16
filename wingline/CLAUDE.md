@@ -9,7 +9,7 @@ AI dating assistant (openers, replies from chat/screenshot, profile openers) in 
 - `server.js`: Express API, security headers, CSRF check, auth (async scrypt, hashed tokens in an httpOnly cookie), sign-up confirmed by email, password reset/change, 18+ gate, /api/generate, favorites, credits, data export, account deletion
 - `lib/ai.js`: Anthropic SDK call (structured JSON output, refusal handling), safety rules prompt (`RULES`), mock mode
 - `lib/safety.js`: local under-18 check (`mentionsMinor`), multilingual
-- `lib/credits.js`: `charged()` debits first and refunds on any failure or refusal; `lib/db.js`: JSON store (one process per file, enforced by a lock)
+- `lib/credits.js`: `charged()` debits first and refunds on any failure or refusal; `lib/db.js`: SQLite store (`node:sqlite`; safe for several processes on one file, as Hostinger runs them). Check-then-change goes in `db.tx()` (synchronous, no await inside); read the current user's rows fresh, never cache them across requests
 - `lib/mail.js`: sends email (SMTP_URL, or console/MAIL_FILE in dev and tests); `lib/emails.js`: email texts in en/et/ru/fi
 - `config/app.json`: costs, limits, tones, 21 message languages, UI languages, packs
 - `public/`: PWA, vanilla JS, `h()` DOM helper (textContent only, never innerHTML), `i18n.js` translations (en, et, ru, fi)
