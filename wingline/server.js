@@ -241,7 +241,7 @@ const IMAGE_MAGIC = {
 };
 
 // ---------- public ----------
-app.get('/api/config', (req, res) => res.json({ costs: cfg.costs, uiLangs: cfg.uiLangs, tones: cfg.tones, languages: cfg.languages, packs: cfg.packs, mock: { ai: ai.MOCK, billing: MOCK_BILLING, mail: mail.MOCK }, billing: MOCK_BILLING }));
+app.get('/api/config', (req, res) => res.json({ costs: cfg.costs, signupCredits: cfg.signupCredits, uiLangs: cfg.uiLangs, tones: cfg.tones, languages: cfg.languages, packs: cfg.packs, mock: { ai: ai.MOCK, billing: MOCK_BILLING, mail: mail.MOCK }, billing: MOCK_BILLING }));
 
 // DEBUG_PROXY=1 shows what the proxy chain hands the app (the caller's own address only), to
 // choose TRUST_PROXY on a new host. Leave it off otherwise.

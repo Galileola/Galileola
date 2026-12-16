@@ -84,7 +84,7 @@
   async function signOut(tellServer = true) {
     if (tellServer) await fetch('/api/logout', { method: 'POST', headers: HEADERS }).catch(() => {});
     S.user = null;
-    go('#/auth');
+    go('#/');
   }
   function signedIn(user, message) {
     S.user = user;
@@ -147,8 +147,8 @@
   }
 
   // ---------- views ----------
-  function authView() {
-    let mode = 'login', sentTo = '';
+  function authView(start = 'login') {
+    let mode = start, sentTo = '';
     const wrap = h('div', { class: 'card' });
     const toggle = (to) => h('button', { class: 'ghost', type: 'button', onclick: () => { mode = to; draw(); } }, to === 'login' ? T('have_acc') : T('new_here'));
     const draw = () => {
@@ -184,6 +184,46 @@
     };
     draw();
     return [h('h1', {}, T('hero_title')), h('p', { class: 'muted' }, T('hero_sub')), wrap];
+  }
+
+  // Front page for visitors who are not signed in: what Flirtuoso does, an example, and the way in.
+  function landingView() {
+    const c = S.cfg;
+    const langs = c.languages.length;
+    const cta = (cls) => h('a', { class: 'btn ' + (cls || ''), href: '#/signup' }, T('l_cta'));
+    const langSel = uiLangSelect(S.lang);
+    langSel.setAttribute('aria-label', T('ui_lang'));
+    langSel.addEventListener('change', () => { setLang(langSel.value); route(); });
+    const bubble = (key, tone) => h('div', { class: 'bubble me' }, h('span', { class: 'chip tone' }, T('t_' + tone)), h('p', {}, T(key)));
+    const demo = h('div', { class: 'demo', 'aria-label': T('l_demo_note') },
+      h('p', { class: 'demo-label' }, T('l_profile')),
+      h('p', { class: 'bubble them' }, T('l_demo_bio')),
+      bubble('l_demo_1', 'flirty'), bubble('l_demo_2', 'witty'), bubble('l_demo_3', 'funny'),
+      h('p', { class: 'muted note' }, T('l_demo_note')));
+    const card = (title, text, n) => h('div', { class: 'card feat' }, n ? h('span', { class: 'step' }, String(n)) : null, h('h3', {}, title), h('p', { class: 'muted' }, text));
+    const section = (title, ...kids) => h('section', { class: 'lsec' }, h('h2', {}, title), ...kids);
+    return [
+      h('section', { class: 'hero' },
+        h('div', { class: 'hero-text' },
+          h('p', { class: 'eyebrow' }, T('l_eyebrow')),
+          h('h1', {}, T('l_title')),
+          h('p', { class: 'lead' }, T('l_sub')),
+          h('div', { class: 'cta-row' }, cta('big'), h('a', { class: 'btn ghost', href: '#/auth' }, T('signin'))),
+          h('p', { class: 'muted note' }, T('l_free', { n: c.signupCredits })),
+          h('div', { class: 'lang-pick' }, langSel)),
+        demo),
+      section(T('l_how'), h('div', { class: 'cards' },
+        card(T('l_s1t'), T('l_s1'), 1), card(T('l_s2t'), T('l_s2', { n: langs }), 2), card(T('l_s3t'), T('l_s3'), 3))),
+      section(T('l_feat'), h('div', { class: 'cards two' },
+        card(T('l_f1t'), T('l_f1')), card(T('l_f2t'), T('l_f2')), card(T('l_f3t'), T('l_f3', { n: langs })), card(T('l_f4t'), T('l_f4')))),
+      section(T('l_trust'), h('ul', { class: 'ticks' }, ['l_t1', 'l_t2', 'l_t3', 'l_t4'].map((k) => h('li', {}, T(k))))),
+      section(T('l_price'), h('div', { class: 'card' },
+        h('p', {}, T('l_price_body', { n: c.signupCredits })),
+        h('p', { class: 'prices' }, Object.entries(c.costs).map(([m, n]) => h('span', { class: 'chip price' }, T('mode_' + m) + ': ' + n))))),
+      section(T('l_faq'), [['l_q1', 'l_a1'], ['l_q2', 'l_a2'], ['l_q3', 'l_a3']].map(([q, a]) =>
+        h('details', { class: 'card faq' }, h('summary', {}, T(q)), h('p', { class: 'muted' }, T(a))))),
+      h('section', { class: 'lsec final' }, h('h2', {}, T('l_final')), cta('big'), h('p', { class: 'muted note' }, T('l_free', { n: c.signupCredits }))),
+    ];
   }
 
   // Opened from the sign-up email: the password chosen at sign-up confirms it is the same person.
@@ -329,6 +369,8 @@
     if (seq !== renderSeq) return;
     setLang(S.lang);
     document.getElementById('nav').hidden = !S.user;
+    document.getElementById('guest').hidden = Boolean(S.user);
+    document.body.classList.toggle('landing', !S.user && hash === '#/');
     const b = document.getElementById('banner');
     const modes = Object.entries({ m_ai: S.cfg.mock.ai, m_pay: S.cfg.mock.billing, m_mail: S.cfg.mock.mail }).filter(([, v]) => v).map(([k]) => T(k));
     b.hidden = !modes.length; b.textContent = modes.length ? T('banner', { x: modes.join(', ') }) : '';
@@ -339,11 +381,12 @@
     try {
       if (link) view = link[1] === 'verify' ? verifyView(link[2]) : resetView(link[2]);
       else if (hash === '#/forgot') view = forgotView();
-      else if (!S.user) view = authView();
+      else if (!S.user && hash === '#/') view = landingView();
+      else if (!S.user) view = authView(hash === '#/signup' ? 'register' : 'login');
       else if (hash === '#/saved') view = await savedView();
       else if (hash === '#/credits') view = await creditsView();
       else if (hash === '#/settings') view = settingsView();
-      else if (hash === '#/auth') { go('#/'); return; }
+      else if (hash === '#/auth' || hash === '#/signup') { go('#/', true); return; }
       else view = writeView();
     } catch (e) { view = [h('p', { class: 'err' }, e.message)]; }
     if (seq !== renderSeq) return;
