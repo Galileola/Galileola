@@ -90,7 +90,7 @@ const isToken = (t) => typeof t === 'string' && /^[a-f0-9]{64}$/.test(t);
 
 // ---------- CSRF ----------
 // The session is a cookie, and browsers also send cookies with requests that other sites trigger.
-// So every changing request must carry the X-Wingline header: a form on another site cannot set it,
+// So every changing request must carry the X-Flirtuoso header: a form on another site cannot set it,
 // and a script on another origin cannot either without a CORS preflight, which this server never
 // allows. A foreign Origin header is refused as well. (A future Stripe webhook is the one route to
 // exempt: it is authenticated by its signature instead.)
@@ -100,7 +100,7 @@ app.use('/api', (req, res, next) => {
   if (SAFE_METHODS.has(req.method)) return next();
   const origin = req.get('origin');
   const sameOrigin = !origin || OWN_ORIGINS.includes(origin) || origin === `${req.protocol}://${req.get('host')}`;
-  if (req.get('x-wingline') !== '1' || !sameOrigin) return sendError(res, bad('Please reload the page and try again', 403, 'csrf'));
+  if (req.get('x-flirtuoso') !== '1' || !sameOrigin) return sendError(res, bad('Please reload the page and try again', 403, 'csrf'));
   next();
 });
 
@@ -151,7 +151,7 @@ const pub = (u) => ({ id: u.id, email: u.email, credits: u.credits, language: u.
 // injected script could not steal the token. On HTTPS the __Host- prefix makes browsers refuse a
 // cookie of that name set by a subdomain or over plain HTTP. Production always uses HTTPS cookies.
 const isSecure = (req) => req.secure || PROD;
-const cookieName = (secure) => (secure ? '__Host-wl_session' : 'wl_session');
+const cookieName = (secure) => (secure ? '__Host-fl_session' : 'fl_session');
 const cookieOpts = (secure) => ({ httpOnly: true, secure, sameSite: 'strict', path: '/' });
 function setSessionCookie(req, res, token) {
   const secure = isSecure(req);
@@ -229,7 +229,7 @@ const tooMany = () => bad('Too many attempts, try later', 429, 'rate_limited');
 // Over the limit nothing is sent, and the answer stays the same.
 function sendMail(to, lang, kind, token) {
   if (throttle('mail' + to, 5, 3600000)) return;
-  if (!PUBLIC_URL) { console.error('Email not sent: set PUBLIC_URL (for example https://wingline.example) so links can be built.'); return; }
+  if (!PUBLIC_URL) { console.error('Email not sent: set PUBLIC_URL (for example https://flirtuoso.app) so links can be built.'); return; }
   const appUrl = PUBLIC_URL + '/';
   const link = token ? `${appUrl}#/${kind === 'reset' ? 'reset' : 'verify'}/${token}` : '';
   mail.queue({ to, ...emails.render(kind, lang, { app: appUrl, link }) });
@@ -266,7 +266,7 @@ app.post('/api/register', wrap(async (req, res) => {
   checkNewPassword(pw);
   const age = ageFrom(b.birthDate);
   if (age === null) throw bad('Enter your date of birth', 400, 'bad_dob');
-  if (age < 18) throw bad('You must be 18 or older to use Wingline', 403, 'underage');
+  if (age < 18) throw bad('You must be 18 or older to use Flirtuoso', 403, 'underage');
   if (b.acceptTerms !== true) throw bad('Please accept the terms', 400, 'terms');
   // 10 sign-ups per IP per hour (each confirmed account gets free credits).
   if (throttle('reg-ok' + req.ip, 10, 3600000)) throw bad('Too many sign-ups, try later', 429, 'rate_limited');
@@ -414,7 +414,7 @@ app.patch('/api/me', wrap(async (req, res) => {
 app.get('/api/me/export', (req, res) => {
   const { pass, ...account } = req.user;
   const mine = (list) => list.filter((x) => x.userId === req.user.id);
-  res.set('Content-Disposition', 'attachment; filename="wingline-my-data.json"');
+  res.set('Content-Disposition', 'attachment; filename="flirtuoso-my-data.json"');
   res.json({
     exportedAt: new Date().toISOString(),
     account,
@@ -442,7 +442,7 @@ app.post('/api/generate', bigJson, wrap(async (req, res) => {
     image = { type: m[1], data: m[2] };
   }
   if (!context && !image) throw bad(mode === 'openers' ? 'Describe who you are messaging, or upload their profile' : mode === 'replies' ? 'Paste the chat or upload a screenshot' : 'Paste the profile text or upload a screenshot', 400, 'need_input');
-  if (mentionsMinor(context)) throw bad('Wingline only helps with conversations between adults (18+).', 400, 'minor');
+  if (mentionsMinor(context)) throw bad('Flirtuoso only helps with conversations between adults (18+).', 400, 'minor');
 
   const count = Math.max(1, Math.min(5, Math.floor(Number(b.count)) || 3));
   const uiLang = own(cfg.uiLangs, req.user.uiLang) ? req.user.uiLang : 'en';
@@ -518,11 +518,11 @@ app.use((req, res) => res.status(404).json({ error: 'Not found', code: 'not_foun
 app.use((err, req, res, next) => sendError(res, err)); // eslint-disable-line no-unused-vars
 
 if (require.main === module) {
-  const server = app.listen(PORT, () => console.log(`Wingline on http://localhost:${PORT}` + (ai.MOCK ? ' (AI mock mode)' : ` (AI: ${ai.MODEL})`) + (MOCK_BILLING ? ' (test purchases on)' : '') + (mail.MODE ? ` (${mail.MODE})` : '')));
+  const server = app.listen(PORT, () => console.log(`Flirtuoso on http://localhost:${PORT}` + (ai.MOCK ? ' (AI mock mode)' : ` (AI: ${ai.MODEL})`) + (MOCK_BILLING ? ' (test purchases on)' : '') + (mail.MODE ? ` (${mail.MODE})` : '')));
   if (PROD && !process.env.TRUST_PROXY) console.warn('Warning: TRUST_PROXY is not set. Behind a proxy, every visitor shares one rate limit.');
   if (PROD && !process.env.SMTP_URL) console.warn('Warning: SMTP_URL is not set. Sign-up and password reset emails are not sent, so nobody can sign up.');
   if (PROD && !process.env.DB_FILE) console.warn('Warning: DB_FILE is not set, so all accounts are stored inside the app folder (data/db.json). On many hosts a redeploy replaces that folder: set DB_FILE to a path outside it.');
-  if (PROD && !process.env.PUBLIC_URL) console.warn('Warning: PUBLIC_URL is not set (for example https://wingline.example). Emails cannot contain links, and behind an HTTPS proxy the site\'s own requests may be refused.');
+  if (PROD && !process.env.PUBLIC_URL) console.warn('Warning: PUBLIC_URL is not set (for example https://flirtuoso.app). Emails cannot contain links, and behind an HTTPS proxy the site\'s own requests may be refused.');
   const stop = () => { server.close(); flush(); process.exit(0); };
   for (const s of ['SIGINT', 'SIGTERM']) process.on(s, stop);
 }

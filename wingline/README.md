@@ -1,4 +1,4 @@
-# Wingline
+# Flirtuoso
 
 AI dating assistant (same idea as Flirtist.ai, original code and branding). Adults only (18+).
 
@@ -26,13 +26,13 @@ Without `SMTP_URL`, emails (sign-up links, password resets) are printed in the s
 | `ANTHROPIC_MODEL` | Model, default `claude-sonnet-5-5`. |
 | `ANTHROPIC_EFFORT` | `low` (default), `medium` or `high`. Higher is slower and costs more. |
 | `PORT` | Default 3000. |
-| `PUBLIC_URL` | The app's address, for example `https://wingline.example`. Links in emails are built from it (never from the request), and it is the accepted `Origin`. Required in production; default `http://localhost:PORT`. |
+| `PUBLIC_URL` | The app's address, for example `https://flirtuoso.app`. Links in emails are built from it (never from the request), and it is the accepted `Origin`. Required in production; default `http://localhost:PORT`. |
 | `SMTP_URL` | Sends real email through any provider's SMTP, for example `smtps://user:pass@smtp.example.com:465`. Without it nobody can confirm a sign-up in production. |
-| `MAIL_FROM` | Sender, for example `Wingline <hello@wingline.example>`. Set up SPF and DKIM for that domain at your email provider, or the emails land in spam. |
+| `MAIL_FROM` | Sender, for example `Flirtuoso <hello@flirtuoso.app>`. Set up SPF and DKIM for that domain at your email provider, or the emails land in spam. |
 | `MAIL_FILE` | Tests only: write emails to this file (one JSON line each) instead of sending them. |
 | `NODE_ENV` | `production` makes the session cookie HTTPS-only (`__Host-` cookie), so the site must be served over HTTPS. |
 | `TRUST_PROXY` | Set when running behind a proxy or platform load balancer (usually `1`). Without it every visitor shares one rate limit and HSTS is never sent. |
-| `DB_FILE` | Where the JSON store lives, default `data/db.json` (written with owner-only permissions). In production put it outside the app folder (for example `/home/USER/wingline-data/db.json`), because a redeploy can replace the app folder. |
+| `DB_FILE` | Where the JSON store lives, default `data/db.json` (written with owner-only permissions). In production put it outside the app folder (for example `/home/USER/flirtuoso-data/db.json`), because a redeploy can replace the app folder. |
 | `STRIPE_SECRET_KEY` | Reserved for real payments (not wired yet: checkout answers 501). |
 | `ALLOW_MOCK_BILLING` | `1` lets the free test "Buy" buttons work even with a real AI key. Only for a private test: anyone could add credits for free. |
 
@@ -50,7 +50,7 @@ Free test purchases are on only while the AI is in test mode (or with `ALLOW_MOC
 - Sign-up: the account (and its free credits) exists only after the link in the email is opened, together with the sign-up password, so a link someone else requested for your address cannot sign you into their account. The sign-up form, sign-in and "forgot password" give the same answer whether or not an address has an account; the owner of a registered address gets a "someone tried to sign up" email instead
 - Password reset by email (one-time link, 1 hour) and password change (needs the current password); both sign out every other session. At most 5 emails per address per hour
 - Sessions: random 256-bit tokens in an httpOnly, SameSite=Strict cookie (`__Host-` on HTTPS), so scripts on the page cannot read them; only their SHA-256 is stored; server-side sign-out; 30 days; at most 10 per user. Tokens that older versions kept in localStorage are moved into the cookie once
-- CSRF: changing requests need the `X-Wingline: 1` header and a same-origin (or no) `Origin`; no CORS is allowed
+- CSRF: changing requests need the `X-Flirtuoso: 1` header and a same-origin (or no) `Origin`; no CORS is allowed
 - Rate limits on sign-up, sign-in, account deletion and generation (per minute and per day, `config/app.json`)
 - Strict Content-Security-Policy (no inline scripts or styles), clickjacking protection, HSTS on HTTPS, `no-store` on API answers
 - 32 KB request limit everywhere except signed-in screenshot uploads (8 MB)

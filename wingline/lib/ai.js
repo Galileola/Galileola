@@ -93,7 +93,7 @@ async function generate({ mode, tone, language, context, image, count, meaningLa
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
       // Opaque per-user id, so Anthropic can spot abuse without learning who the user is.
-      metadata: userId ? { user_id: crypto.createHash('sha256').update('wingline:' + userId).digest('hex').slice(0, 32) } : undefined,
+      metadata: userId ? { user_id: crypto.createHash('sha256').update('flirtuoso:' + userId).digest('hex').slice(0, 32) } : undefined,
     });
   } catch (err) {
     if (err instanceof Anthropic.RateLimitError || err instanceof Anthropic.OverloadedError
@@ -102,7 +102,7 @@ async function generate({ mode, tone, language, context, image, count, meaningLa
       throw fail('The AI is busy right now. Your credits were returned; try again in a minute.', 503, 'ai_busy');
     }
     // Bad key, bad request, etc.: a server-side problem. Never pass the API's status on
-    // (a 401 here would sign the user out of Wingline).
+    // (a 401 here would sign the user out of Flirtuoso).
     throw new Error(`Anthropic API error ${err.status || ''}: ${err.message}`);
   }
 

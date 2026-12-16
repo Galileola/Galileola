@@ -1,4 +1,4 @@
-# Wingline: project context for Claude Code
+# Flirtuoso: project context for Claude Code
 
 AI dating assistant (openers, replies from chat/screenshot, profile openers) in the spirit of Flirtist.ai, with original code and branding. Owner is a solopreneur targeting Baltic/Finnish users first; UI must stay translatable.
 
@@ -25,7 +25,7 @@ AI dating assistant (openers, replies from chat/screenshot, profile openers) in 
 - Server errors the user can see carry a `code`; each code needs an `e_<code>` key in all four languages (`test/static.js` checks).
 - No inline styles or scripts (the Content-Security-Policy blocks them): use classes in `styles.css`.
 - Never return the session token in a response body or store it where page scripts can read it: `signIn()` sets the cookie.
-- Changing API requests need the `X-Wingline: 1` header (CSRF); the client's `api()` sends it.
+- Changing API requests need the `X-Flirtuoso: 1` header (CSRF); the client's `api()` sends it.
 - Answers must not reveal whether an email has an account (sign-up, sign-in, forgot password): same status, body and timing.
 - Links in emails come from `PUBLIC_URL`, never from the request's Host header. New email texts go in `lib/emails.js` in all four languages.
 

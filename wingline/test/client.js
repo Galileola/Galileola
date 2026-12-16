@@ -7,16 +7,16 @@ const yearsAgo = (n) => { const d = new Date(); d.setUTCFullYear(d.getUTCFullYea
 
 function client(base) {
   const c = { cookie: '', bearer: '', setCookie: '' };
-  // opts: csrf:false leaves out the X-Wingline header; headers: extra headers; raw: a raw body.
+  // opts: csrf:false leaves out the X-Flirtuoso header; headers: extra headers; raw: a raw body.
   c.call = async (method, p, body, expect = 200, opts = {}) => {
-    const headers = { 'content-type': 'application/json', ...(opts.csrf === false ? {} : { 'x-wingline': '1' }), ...opts.headers };
+    const headers = { 'content-type': 'application/json', ...(opts.csrf === false ? {} : { 'x-flirtuoso': '1' }), ...opts.headers };
     if (c.cookie) headers.cookie = c.cookie;
     if (c.bearer) headers.authorization = 'Bearer ' + c.bearer;
     const r = await fetch(base + p, { method, headers, body: opts.raw !== undefined ? opts.raw : body ? JSON.stringify(body) : undefined });
     for (const sc of r.headers.getSetCookie()) {
       const pair = sc.split(';')[0], i = pair.indexOf('=');
       const name = pair.slice(0, i), value = pair.slice(i + 1);
-      if (/^(__Host-)?wl_session$/.test(name)) { c.cookie = value ? name + '=' + value : ''; c.setCookie = sc; }
+      if (/^(__Host-)?fl_session$/.test(name)) { c.cookie = value ? name + '=' + value : ''; c.setCookie = sc; }
     }
     const text = await r.text();
     let j; try { j = JSON.parse(text); } catch { j = text; }

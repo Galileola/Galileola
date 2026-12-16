@@ -34,7 +34,7 @@ fake.listen(0, '127.0.0.1', () => {
   process.env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:' + fake.address().port;
   delete process.env.ANTHROPIC_MODEL;
   delete process.env.ALLOW_MOCK_BILLING;
-  const tmp = path.join(os.tmpdir(), 'wingline-ai-test-' + process.pid + '-' + Date.now());
+  const tmp = path.join(os.tmpdir(), 'flirtuoso-ai-test-' + process.pid + '-' + Date.now());
   process.env.DB_FILE = tmp + '.json';
   process.env.MAIL_FILE = tmp + '.mail';
   const app = require('../server');

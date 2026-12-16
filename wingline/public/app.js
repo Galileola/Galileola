@@ -13,7 +13,7 @@
   function setLang(code) {
     if (!Object.hasOwn(window.I18N, code)) return;
     S.lang = code;
-    try { localStorage.setItem('wl_lang', code); } catch (e) { /* ignore */ }
+    try { localStorage.setItem('fl_lang', code); } catch (e) { /* ignore */ }
     document.documentElement.lang = code;
     document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = T(el.dataset.i18n); });
   }
@@ -36,8 +36,8 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
   }
-  // x-wingline marks requests from this page; the server refuses changing requests without it (CSRF).
-  const HEADERS = { 'content-type': 'application/json', 'x-wingline': '1' };
+  // x-flirtuoso marks requests from this page; the server refuses changing requests without it (CSRF).
+  const HEADERS = { 'content-type': 'application/json', 'x-flirtuoso': '1' };
   async function api(method, path, body) {
     let r;
     try {
@@ -52,7 +52,8 @@
   async function whoami() {
     try { return await api('GET', '/me'); } catch (e) { if (e.status === 401) return null; throw e; }
   }
-  // Older versions kept the token in localStorage, where any script on the page could read it.
+  // Older versions (when the app was called Wingline) kept the token in localStorage, where any
+  // script on the page could read it.
   // Move it into the httpOnly cookie once, then forget it.
   async function adoptOldToken() {
     let old = null;
@@ -297,7 +298,7 @@
         button(T('export_btn'), async () => {
           const data = await api('GET', '/me/export');
           const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-          const a = h('a', { href: url, download: 'wingline-my-data.json', hidden: true });
+          const a = h('a', { href: url, download: 'flirtuoso-my-data.json', hidden: true });
           document.body.append(a); a.click(); a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 5000);
         }, 'ghost')),

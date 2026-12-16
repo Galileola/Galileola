@@ -7,7 +7,7 @@ const nodemailer = require('nodemailer');
 
 const SMTP = process.env.SMTP_URL;
 const FILE = process.env.MAIL_FILE;
-const FROM = process.env.MAIL_FROM || 'Wingline <no-reply@localhost>';
+const FROM = process.env.MAIL_FROM || 'Flirtuoso <no-reply@localhost>';
 const PROD = process.env.NODE_ENV === 'production';
 const MOCK = !SMTP;
 

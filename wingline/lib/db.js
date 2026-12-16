@@ -18,7 +18,7 @@ function lock() {
     if (e.code !== 'EEXIST') throw e;
     const pid = Number(fs.readFileSync(LOCK, 'utf8'));
     if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && alive(pid)) {
-      throw new Error(`${FILE} is in use by another Wingline process (pid ${pid}). Run only one server per data file. If none is running, delete ${LOCK}.`);
+      throw new Error(`${FILE} is in use by another Flirtuoso process (pid ${pid}). Run only one server per data file. If none is running, delete ${LOCK}.`);
     }
     fs.writeFileSync(LOCK, String(process.pid), { mode: 0o600 }); // left over from a crash
   }

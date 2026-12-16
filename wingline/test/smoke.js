@@ -7,7 +7,7 @@ const { spawnSync } = require('child_process');
 const { client, mailsTo, lastMail, linkToken, signup, yearsAgo } = require('./client');
 
 // Seed a database the way the old version wrote it (raw session token), to test the migration.
-const tmp = path.join(os.tmpdir(), 'wingline-test-' + process.pid + '-' + Date.now());
+const tmp = path.join(os.tmpdir(), 'flirtuoso-test-' + process.pid + '-' + Date.now());
 process.env.DB_FILE = tmp + '.json';
 process.env.MAIL_FILE = tmp + '.mail';
 const MAIL = process.env.MAIL_FILE;
@@ -38,7 +38,7 @@ const srv = app.listen(0, async () => {
     // a second server on the same data file refuses to start (it would overwrite changes)
     const second = spawnSync(process.execPath, ['-e', "require('./lib/db')"], { cwd: path.join(__dirname, '..'), env: process.env, encoding: 'utf8' });
     assert.notStrictEqual(second.status, 0, 'second process must not start');
-    assert(/in use by another Wingline process/.test(second.stderr), second.stderr);
+    assert(/in use by another Flirtuoso process/.test(second.stderr), second.stderr);
 
     // old raw-token sessions still work, are stored hashed after start-up, and move into the cookie
     c.bearer = OLD_TOKEN;
@@ -50,7 +50,7 @@ const srv = app.listen(0, async () => {
     assert.strictEqual((await call('GET', '/api/me')).email, 'old@b.co', 'cookie alone signs in');
     await call('POST', '/api/logout');
     assert.strictEqual(c.cookie, '', 'logout removes the cookie');
-    c.cookie = 'wl_session=' + OLD_TOKEN;
+    c.cookie = 'fl_session=' + OLD_TOKEN;
     await call('GET', '/api/me', null, 401); // logout ended the session on the server
     c.cookie = '';
 
@@ -63,7 +63,7 @@ const srv = app.listen(0, async () => {
     e = await call('POST', '/api/register', null, 413, { raw: JSON.stringify({ email: 'a'.repeat(100000) }) });
     assert.strictEqual(e.code, 'too_large', 'big bodies refused before sign-in');
 
-    // CSRF: changing requests need the X-Wingline header and a same-origin (or no) Origin
+    // CSRF: changing requests need the X-Flirtuoso header and a same-origin (or no) Origin
     assert.strictEqual((await call('POST', '/api/login', { email: 'old@b.co', password: 'oldpassword1' }, 403, { csrf: false })).code, 'csrf');
     assert.strictEqual((await call('POST', '/api/login', { email: 'old@b.co', password: 'oldpassword1' }, 403, { headers: { origin: 'https://evil.example' } })).code, 'csrf');
     await call('POST', '/api/login', { email: 'old@b.co', password: 'oldpassword1' }, 200, { headers: { origin: base } });
@@ -204,7 +204,7 @@ const srv = app.listen(0, async () => {
     await signup(c3, MAIL, 'rate@d.co');
     let limited = false;
     for (let i = 0; i < 25 && !limited; i++) {
-      const r = await fetch(base + '/api/generate', { method: 'POST', headers: { 'content-type': 'application/json', 'x-wingline': '1', cookie: c3.cookie }, body: JSON.stringify({ mode: 'replies' }) });
+      const r = await fetch(base + '/api/generate', { method: 'POST', headers: { 'content-type': 'application/json', 'x-flirtuoso': '1', cookie: c3.cookie }, body: JSON.stringify({ mode: 'replies' }) });
       limited = r.status === 429 || limited;
     }
     assert(limited, 'per-minute generate limit');

@@ -1,4 +1,6 @@
-# Wingline review (December 2026)
+# Flirtuoso review (December 2026)
+
+The app was called Wingline when this review was written. It was renamed Flirtuoso (flirtuoso.app) afterwards; the names below are the current ones.
 
 What was found in the uploaded version, what changed, and what is still open. Every fix has a test in `test/` (`npm test`).
 
@@ -51,7 +53,7 @@ What was found in the uploaded version, what changed, and what is still open. Ev
 
 1. **Email confirmation.** Signing up no longer creates an account: it sends a link (valid 24 hours). The account, and its 10 free credits, exist only once the link is opened. Made-up addresses get nothing, so one person can no longer collect free credits with invented emails. The link asks for the password chosen at sign-up, so a link someone else requested for your address cannot sign you into an account whose password they know. Signing in before confirming sends a fresh link.
 2. **Sign-up no longer reveals who has an account.** A registered address gets the same answer, status and timing as a new one ("check your email"); its owner receives a "someone tried to sign up with your email" message instead, and nothing about the account changes. "Forgot password" answers the same way for every address.
-3. **The login token is in an httpOnly cookie,** not `localStorage`: scripts on the page cannot read it, so even an injected script could not steal it. The cookie is `SameSite=Strict`, uses the `__Host-` prefix on HTTPS, and is never in a response body. CSRF protection: every changing request needs the `X-Wingline: 1` header (a form or script on another site cannot send it without CORS, which is never allowed), and a foreign `Origin` is refused. Browsers signed in with the old version stay signed in: their token moves into the cookie once.
+3. **The login token is in an httpOnly cookie,** not `localStorage`: scripts on the page cannot read it, so even an injected script could not steal it. The cookie is `SameSite=Strict`, uses the `__Host-` prefix on HTTPS, and is never in a response body. CSRF protection: every changing request needs the `X-Flirtuoso: 1` header (a form or script on another site cannot send it without CORS, which is never allowed), and a foreign `Origin` is refused. Browsers signed in with the old version stay signed in: their token moves into the cookie once.
 4. **Password reset and change.** "Forgot your password?" emails a one-time link (1 hour). Settings has "Change password" (needs the current one). Both sign out every other device; a change also emails the owner.
 5. **Purchase records survive account deletion,** without the email address or account id, for `purchaseRecordYears` (config, default 7). Everything else is still deleted. Purchases now record pack, price and currency.
 6. **A second server on the same data file refuses to start.** Two processes would silently overwrite each other's changes; now a lock file prevents it (a leftover lock from a crash is taken over).
@@ -67,7 +69,7 @@ To know when deploying this version:
 - Set `PUBLIC_URL`, `SMTP_URL` and `MAIL_FROM` (with SPF/DKIM). Without SMTP nobody can finish signing up in production; the server warns at start.
 - `NODE_ENV=production` makes the cookie HTTPS-only: serve the site over HTTPS.
 - Existing accounts are treated as confirmed. Unconfirmed sign-ups are deleted after 24 hours.
-- Other API clients must send `X-Wingline: 1` on POST/PATCH/DELETE. A bearer token in the `Authorization` header still works (for a future native app).
+- Other API clients must send `X-Flirtuoso: 1` on POST/PATCH/DELETE. A bearer token in the `Authorization` header still works (for a future native app).
 
 ## Still open
 
