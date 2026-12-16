@@ -60,7 +60,7 @@ Free test purchases are on only while the AI is in test mode (or with `ALLOW_MOC
 - One server process per data file: a second one refuses to start instead of overwriting the first one's changes
 
 ## Before real launch
-- Privacy Policy and Terms are DRAFTS in public/privacy.html and public/terms.html: fill every [BRACKET] and have a lawyer review; translate them into et/ru/fi
+- Privacy Policy and Terms (public/privacy.html, public/terms.html) are filled in for an individual operator in Estonia: have a lawyer review them, translate them into et/ru/fi, and add prices, payment and refund terms before selling credits
 - Age check is self-declared; add ID or age-estimation verification if you target regulated markets
 - Screenshots contain other people's data: write the privacy policy, name your AI provider as a processor, check its API data retention
 - Estonian, Russian, Finnish interface text was machine-written: get a native speaker to review
