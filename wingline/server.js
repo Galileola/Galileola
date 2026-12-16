@@ -243,6 +243,12 @@ const IMAGE_MAGIC = {
 // ---------- public ----------
 app.get('/api/config', (req, res) => res.json({ costs: cfg.costs, uiLangs: cfg.uiLangs, tones: cfg.tones, languages: cfg.languages, packs: cfg.packs, mock: { ai: ai.MOCK, billing: MOCK_BILLING, mail: mail.MOCK }, billing: MOCK_BILLING }));
 
+// DEBUG_PROXY=1 shows what the proxy chain hands the app (the caller's own address only), to
+// choose TRUST_PROXY on a new host. Leave it off otherwise.
+if (process.env.DEBUG_PROXY === '1') {
+  app.get('/api/debug/proxy', (req, res) => res.json({ ip: req.ip, ips: req.ips, forwardedFor: req.get('x-forwarded-for') || null, protocol: req.protocol, secure: req.secure }));
+}
+
 app.post('/api/register', wrap(async (req, res) => {
   if (throttle('reg-try' + req.ip, 30, 3600000)) throw bad('Too many sign-ups, try later', 429, 'rate_limited');
   const b = body(req);
