@@ -521,6 +521,7 @@ if (require.main === module) {
   const server = app.listen(PORT, () => console.log(`Wingline on http://localhost:${PORT}` + (ai.MOCK ? ' (AI mock mode)' : ` (AI: ${ai.MODEL})`) + (MOCK_BILLING ? ' (test purchases on)' : '') + (mail.MODE ? ` (${mail.MODE})` : '')));
   if (PROD && !process.env.TRUST_PROXY) console.warn('Warning: TRUST_PROXY is not set. Behind a proxy, every visitor shares one rate limit.');
   if (PROD && !process.env.SMTP_URL) console.warn('Warning: SMTP_URL is not set. Sign-up and password reset emails are not sent, so nobody can sign up.');
+  if (PROD && !process.env.DB_FILE) console.warn('Warning: DB_FILE is not set, so all accounts are stored inside the app folder (data/db.json). On many hosts a redeploy replaces that folder: set DB_FILE to a path outside it.');
   if (PROD && !process.env.PUBLIC_URL) console.warn('Warning: PUBLIC_URL is not set (for example https://wingline.example). Emails cannot contain links, and behind an HTTPS proxy the site\'s own requests may be refused.');
   const stop = () => { server.close(); flush(); process.exit(0); };
   for (const s of ['SIGINT', 'SIGTERM']) process.on(s, stop);

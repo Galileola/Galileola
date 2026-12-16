@@ -32,7 +32,7 @@ Without `SMTP_URL`, emails (sign-up links, password resets) are printed in the s
 | `MAIL_FILE` | Tests only: write emails to this file (one JSON line each) instead of sending them. |
 | `NODE_ENV` | `production` makes the session cookie HTTPS-only (`__Host-` cookie), so the site must be served over HTTPS. |
 | `TRUST_PROXY` | Set when running behind a proxy or platform load balancer (usually `1`). Without it every visitor shares one rate limit and HSTS is never sent. |
-| `DB_FILE` | Where the JSON store lives, default `data/db.json` (written with owner-only permissions). |
+| `DB_FILE` | Where the JSON store lives, default `data/db.json` (written with owner-only permissions). In production put it outside the app folder (for example `/home/USER/wingline-data/db.json`), because a redeploy can replace the app folder. |
 | `STRIPE_SECRET_KEY` | Reserved for real payments (not wired yet: checkout answers 501). |
 | `ALLOW_MOCK_BILLING` | `1` lets the free test "Buy" buttons work even with a real AI key. Only for a private test: anyone could add credits for free. |
 
