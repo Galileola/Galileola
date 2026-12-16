@@ -17,7 +17,7 @@ AI dating assistant (same idea as Flirtist.ai, original code and branding). Adul
     npm test         # static checks, API smoke test, AI path against a fake Anthropic API
 
 Needs Node 22.13 or newer (it uses Node's built-in SQLite). No keys = test mode (placeholder text). Set `ANTHROPIC_API_KEY` for real suggestions.
-Without `SMTP_URL`, emails (sign-up links, password resets) are printed in the server console, so you can open the links while developing.
+Without SMTP settings, emails (sign-up links, password resets) are printed in the server console, so you can open the links while developing.
 
 ## Settings (environment variables)
 | Variable | What it does |
@@ -27,7 +27,8 @@ Without `SMTP_URL`, emails (sign-up links, password resets) are printed in the s
 | `ANTHROPIC_EFFORT` | `low` (default), `medium` or `high`. Higher is slower and costs more. |
 | `PORT` | Default 3000. |
 | `PUBLIC_URL` | The app's address, for example `https://flirtuoso.app`. Links in emails are built from it (never from the request), and it is the accepted `Origin`. Required in production; default `http://localhost:PORT`. |
-| `SMTP_URL` | Sends real email through any provider's SMTP, for example `smtps://user:pass@smtp.example.com:465`. Without it nobody can confirm a sign-up in production. |
+| `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` | Send real email through any provider's SMTP, for example `smtp.hostinger.com`, the mailbox address and its password. `SMTP_PORT` defaults to 465 (TLS). Without them nobody can confirm a sign-up in production. At start-up the server signs in once and logs `SMTP ready` or why it failed. |
+| `SMTP_URL` | The same in one setting, for example `smtps://user:pass@smtp.example.com:465` (special characters in the password must be URL-encoded). |
 | `MAIL_FROM` | Sender, for example `Flirtuoso <hello@flirtuoso.app>`. Set up SPF and DKIM for that domain at your email provider, or the emails land in spam. |
 | `MAIL_FILE` | Tests only: write emails to this file (one JSON line each) instead of sending them. |
 | `NODE_ENV` | `production` makes the session cookie HTTPS-only (`__Host-` cookie), so the site must be served over HTTPS. |
@@ -64,7 +65,7 @@ Free test purchases are on only while the AI is in test mode (or with `ALLOW_MOC
 - Screenshots contain other people's data: write the privacy policy, name your AI provider as a processor, check its API data retention
 - Estonian, Russian, Finnish interface text was machine-written: get a native speaker to review
 - Payments are mock only; wire Stripe (see the AdForge project for the pattern; `verifyStripeSig` in lib/credits.js is ready for the webhook)
-- Set `PUBLIC_URL`, `SMTP_URL` and `MAIL_FROM` (with SPF/DKIM), and serve the site over HTTPS
+- Set `PUBLIC_URL`, the SMTP settings and `MAIL_FROM` (with SPF/DKIM), and serve the site over HTTPS
 - Check `purchaseRecordYears` against your country's accounting law (Estonia: 7 years; Finland: 6 years for receipts)
 - Email confirmation stops mass sign-ups with made-up addresses, not with disposable inboxes; if free credits get farmed, block disposable email domains or ask for a phone number
 - SQLite is fine for one server with several processes; move to Postgres when the app needs more than one server

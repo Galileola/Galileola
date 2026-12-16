@@ -524,7 +524,8 @@ app.use((err, req, res, next) => sendError(res, err)); // eslint-disable-line no
 if (require.main === module) {
   const server = app.listen(PORT, () => console.log(`Flirtuoso on http://localhost:${PORT}` + (ai.MOCK ? ' (AI mock mode)' : ` (AI: ${ai.MODEL})`) + (MOCK_BILLING ? ' (test purchases on)' : '') + (mail.MODE ? ` (${mail.MODE})` : '')));
   if (PROD && !process.env.TRUST_PROXY) console.warn('Warning: TRUST_PROXY is not set. Behind a proxy, every visitor shares one rate limit.');
-  if (PROD && !process.env.SMTP_URL) console.warn('Warning: SMTP_URL is not set. Sign-up and password reset emails are not sent, so nobody can sign up.');
+  if (PROD && mail.MOCK) console.warn('Warning: email is not set up (' + mail.MODE + '). Sign-up and password reset emails are not sent, so nobody can sign up.');
+  mail.check();
   if (PROD && !process.env.DB_FILE) console.warn('Warning: DB_FILE is not set, so all accounts are stored inside the app folder (data/flirtuoso.db). On many hosts a redeploy replaces that folder: set DB_FILE to a path outside it.');
   if (PROD && !process.env.PUBLIC_URL) console.warn('Warning: PUBLIC_URL is not set (for example https://flirtuoso.app). Emails cannot contain links, and behind an HTTPS proxy the site\'s own requests may be refused.');
   const stop = () => { server.close(); db.close(); process.exit(0); };

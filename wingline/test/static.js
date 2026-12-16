@@ -47,6 +47,19 @@ try {
   const m = render('verify', 'toString', { link: 'https://x/#/verify/abc', app: 'https://x/' });
   assert(m.text.includes('https://x/#/verify/abc') && m.subject === TEXTS.en.verify[0], 'unknown language falls back to English');
 
+  // 3c. Mail settings: the separate SMTP settings switch real email on; a missing password is named.
+  const { spawnSync } = require('child_process');
+  const mailMode = (env) => {
+    const base = { PATH: process.env.PATH, NODE_ENV: 'production' };
+    const r = spawnSync(process.execPath, ['-e', "const m = require('./lib/mail'); process.stdout.write(JSON.stringify({ mock: m.MOCK, mode: m.MODE }))"], { cwd: path.join(__dirname, '..'), env: { ...base, ...env }, encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  assert.deepStrictEqual(mailMode({ SMTP_HOST: 'smtp.example.com', SMTP_USER: 'a@example.com', SMTP_PASS: 'x' }), { mock: false, mode: '' });
+  assert.deepStrictEqual(mailMode({ SMTP_HOST: 'smtp.example.com', SMTP_USER: 'a@example.com' }), { mock: true, mode: 'emails NOT sent: set SMTP_PASS' });
+  assert.deepStrictEqual(mailMode({ SMTP_URL: 'smtps://a:b@smtp.example.com:465' }), { mock: false, mode: '' });
+  assert.strictEqual(mailMode({}).mock, true);
+
   // 4. No inline styles or inline scripts: the Content-Security-Policy would block them.
   assert(!/\bstyle\s*:\s*'[^']*[:;]/.test(app) && !/setAttribute\('style'/.test(app), 'app.js sets an inline style');
   for (const f of ['public/index.html', 'public/privacy.html', 'public/terms.html']) {
