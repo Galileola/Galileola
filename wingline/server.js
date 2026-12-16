@@ -521,7 +521,10 @@ app.use((req, res) => res.status(404).json({ error: 'Not found', code: 'not_foun
 // Last: JSON errors (bad JSON, body too large...) instead of Express's HTML page with a stack trace.
 app.use((err, req, res, next) => sendError(res, err)); // eslint-disable-line no-unused-vars
 
-if (require.main === module) {
+// Started directly (node server.js), or by Hostinger's LiteSpeed loader, which loads this file with
+// require() and sets LSNODE_SOCKET (it routes listen() to its own socket). Tests require the app
+// without starting it.
+if (require.main === module || process.env.LSNODE_SOCKET) {
   const server = app.listen(PORT, () => console.log(`Flirtuoso on http://localhost:${PORT}` + (ai.MOCK ? ' (AI mock mode)' : ` (AI: ${ai.MODEL})`) + (MOCK_BILLING ? ' (test purchases on)' : '') + (mail.MODE ? ` (${mail.MODE})` : '')));
   if (PROD && !process.env.TRUST_PROXY) console.warn('Warning: TRUST_PROXY is not set. Behind a proxy, every visitor shares one rate limit.');
   if (PROD && mail.MOCK) console.warn('Warning: email is not set up (' + mail.MODE + '). Sign-up and password reset emails are not sent, so nobody can sign up.');
