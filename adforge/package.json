@@ -5,10 +5,12 @@
   "type": "commonjs",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/i18n.js && node test/optimizer.js && node test/coach.js && node test/ai-stub.js && node test/smoke.js"
+    "test": "node test/i18n.js && node test/optimizer.js && node test/coach.js && node test/store.js && node test/ai-stub.js && node test/smoke.js",
+    "test:mysql": "export TEST_DATABASE_URL=${TEST_DATABASE_URL:-mysql://adforge:localtestonly@127.0.0.1:3306/adforge_test} && node test/store.js && node test/smoke.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
-    "express": "^4.19.2"
+    "express": "^4.19.2",
+    "mysql2": "^3.27.0"
   }
 }

@@ -44,6 +44,24 @@ Credit packs list a price per currency in `config/markets.json` (`prices`). A cl
 the pack has a price for it, otherwise in `billingCurrency` (EUR). Add `GBP` / `USD` prices there when you want UK and
 US clients to pay in their currency.
 
+## Going online (Hostinger)
+1. In hPanel, add a new website for AdForge (for example `adforge.sekdigital.eu`) as a **Node.js** app.
+2. In hPanel → Databases, create a MySQL database and user. Note the database name, user and password.
+3. Set the app's environment variables: `PUBLIC_BASE_URL=https://<your address>`, `TRUST_PROXY=1`, `DB_HOST=127.0.0.1`,
+   `DB_NAME`, `DB_USER`, `DB_PASSWORD`, and any API keys you have (see `.env.example`). Never put them in the code.
+4. Deploy the `adforge` folder: Node.js 22, app type Express, entry file `server.js`, no build step (from Git: root
+   directory `adforge`). The tables are created on first start.
+5. Open `https://<your address>/healthz`: it should say `"store":"mysql"`.
+
+Tests: `npm test` (in-memory store). `npm run test:mysql` runs the storage and smoke tests against a MySQL/MariaDB
+database whose name ends in `_test` (it is emptied first); set `TEST_DATABASE_URL` or use the local default.
+
+## Privacy, terms, deleting an account
+`public/privacy.html` and `public/terms.html` are drafts written from what the app really does with data. Fill in the
+[PLACEHOLDERS] and have a lawyer check them before real clients; Meta app review needs the privacy policy URL.
+Clients can delete their account in Settings (password required): account, campaigns, sales pages and sessions are
+deleted; the credit ledger (amounts and dates only) is kept for bookkeeping; ads in their Meta account stay there.
+
 ## Install on phone
 It is a PWA: open the site on the phone, "Add to Home screen". For App Store / Google Play, wrap it later with Capacitor.
 
@@ -51,5 +69,7 @@ It is a PWA: open the site on the phone, "Add to Home screen". For App Store / G
 - Meta: create a Meta app, pass app review for `ads_management` and business verification. `lib/meta.js` creates campaigns PAUSED (ad set and ads inside are on, so one switch in Ads Manager starts it) so you review before spending.
 - Image/video: pick providers and point `IMAGE_API_URL` / `VIDEO_API_URL` at them (small adapter if their format differs).
 - Stripe: set keys and the webhook to `/api/billing/webhook`. Ad budget is entered in Meta by the client's own payment method; routing client ad money through you is a separate legal/payments project.
-- Database: JSON file store is for one server. Move to Postgres before many users.
+- Database: set the MySQL settings (see "Going online"). Without them data goes to a local file, fine for testing only.
+- Meta per-client connection: today every launch goes to the one ad account in `META_*`. Before real clients and
+  before Meta app review, each client must connect their own Facebook ad account ("Connect Facebook" login).
 - Add Terms, Privacy Policy and an ad-content policy (AI ads for regulated products).

@@ -54,3 +54,5 @@ button.small{padding:6px 14px;font-size:.9rem;margin-top:8px}
 a{color:#9fb0ff}
 th{white-space:nowrap;vertical-align:bottom}td.n{white-space:nowrap}td.name{min-width:9em}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+button.danger{background:var(--danger);color:#fff}
+.legal{text-align:center;margin:8px 0 24px}

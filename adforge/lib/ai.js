@@ -3,7 +3,6 @@ const net = require('net');
 const http = require('http');
 const https = require('https');
 const { Anthropic } = require('@anthropic-ai/sdk');
-const { state, save, id } = require('./db');
 
 const MOCK = !process.env.ANTHROPIC_API_KEY;
 const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
@@ -192,31 +191,27 @@ async function generateImages(p, copy, brandColor) {
   return out;
 }
 
-// ---------- video jobs ----------
-function createVideoJob(userId, plan) {
-  const job = { id: id('job'), userId, type: 'video', status: 'queued', plan, resultUrl: null, error: null, createdAt: Date.now() };
-  state.jobs.push(job);
-  save();
+// ---------- video ----------
+// Makes the video for a plan and resolves with its URL. The server keeps the job record (queued/running/done/failed).
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+async function renderVideo(plan, { onRunning = () => {}, jobId = 'x' } = {}) {
   if (!process.env.VIDEO_API_URL) {
-    setTimeout(() => { job.status = 'running'; save(); }, 800);
-    setTimeout(() => { job.status = 'done'; job.resultUrl = 'mock://video/' + job.id + '.mp4'; save(); }, 2500);
-  } else {
-    runRealVideo(job).catch((e) => { job.status = 'failed'; job.error = e.message; save(); job.onFail && job.onFail(); });
+    await wait(800);
+    await onRunning();
+    await wait(1700);
+    return 'mock://video/' + jobId + '.mp4';
   }
-  return job;
-}
-async function runRealVideo(job) {
-  job.status = 'running';
+  await onRunning();
   const res = await fetch(process.env.VIDEO_API_URL, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: 'Bearer ' + (process.env.VIDEO_API_KEY || '') },
-    body: JSON.stringify({ script: job.plan.script, avatar: job.plan.avatar, voice: job.plan.voice }),
+    body: JSON.stringify({ script: plan.script, avatar: plan.avatar, voice: plan.voice }),
+    signal: AbortSignal.timeout(10 * 60000),
   });
   if (!res.ok) throw new Error('Video provider error ' + res.status);
   const j = await res.json();
-  job.resultUrl = j.url;
-  job.status = 'done';
-  save();
+  if (!j.url) throw new Error('Video provider returned no url');
+  return j.url;
 }
 
 // ---------- sales page ----------
@@ -246,4 +241,4 @@ function renderPage(c, opts = {}) {
 <main><ul>${(c.benefits || []).map((b) => `<li>${esc(b)}</li>`).join('')}</ul>${(c.faq || []).map((f) => `<details><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`).join('')}</main></body></html>`;
 }
 
-module.exports = { MOCK, isPrivate, fetchProductInfo, generateCopy, generateVideoScript, generateImages, createVideoJob, generatePageContent, renderPage };
+module.exports = { MOCK, isPrivate, fetchProductInfo, generateCopy, generateVideoScript, generateImages, renderVideo, generatePageContent, renderPage };

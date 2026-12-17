@@ -28,7 +28,7 @@ Small business owners and creators. Input: a product link or short description. 
 Colors: bg #0f1220, surface #181c30, text #eef0f8, muted #9aa1c0, accent #6c7bff, accent2 #2ee6a6, danger #ff5d73. Radius 14px. Font: system-ui stack. Spacing scale 4/8/12/16/24.
 
 ## 5. Data flow
-- Backend: Node 22 + Express, JSON-file store (swap for Postgres later).
+- Backend: Node 22 + Express. Storage: MySQL/MariaDB in production (`lib/store.js`), a JSON file locally and in tests.
 - Providers behind interfaces in lib/: text (Anthropic API), image (pluggable HTTP provider), video (pluggable), Meta Marketing API, Stripe. Each runs in MOCK mode when its key is missing, so the whole flow works with no keys.
 - Credits ledger: every generation debits credits first, refunds on failure.
 - Auth: scrypt password hash, bearer token.

@@ -112,7 +112,7 @@
     const map = { 'signup bonus': 'ledger.signup', copy: 'copy.title', images: 'tab.images', video: 'tab.video', 'sales page': 'tab.page' };
     if (map[reason]) return t(map[reason]);
     if (reason.startsWith('refund: ')) return t('ledger.refund', { what: ledgerLabel(reason.slice(8)) });
-    if (reason.startsWith('mock purchase') || reason.startsWith('stripe:')) return t('ledger.purchase');
+    if (reason.startsWith('mock purchase') || reason.startsWith('stripe')) return t('ledger.purchase');
     return reason;
   }
   function signOut() {
@@ -153,7 +153,7 @@
       );
     };
     draw();
-    return [h('h1', {}, t('auth.title')), wrap, h('div', { class: 'card' }, field(t('lang.label'), pick))];
+    return [h('h1', {}, t('auth.title')), wrap, h('div', { class: 'card' }, field(t('lang.label'), pick)), legalLinks()];
   }
 
   async function listView() {
@@ -393,7 +393,20 @@
         toast(t('saved'));
         if (changed) route();
       }),
-      button(t('settings.signout'), async () => signOut(), 'ghost'))];
+      button(t('settings.signout'), async () => signOut(), 'ghost')), deleteCard(), legalLinks()];
+  }
+
+  const legalLinks = () => h('p', { class: 'hint legal' },
+    h('a', { href: '/privacy.html', target: '_blank', rel: 'noopener' }, t('legal.privacy')), ' · ',
+    h('a', { href: '/terms.html', target: '_blank', rel: 'noopener' }, t('legal.terms')));
+
+  // Delete account: hidden behind a first click, needs the password, says what is lost and what stays in Meta.
+  function deleteCard() {
+    const pw = h('input', { type: 'password', autocomplete: 'current-password' });
+    const form = h('div', { hidden: true }, h('p', { class: 'hint' }, t('delete.warn')), field(t('delete.password'), pw),
+      button(t('delete.confirm'), async () => { await api('DELETE', '/me', { password: pw.value }); toast(t('delete.done')); signOut(); }, 'danger'));
+    const open = h('button', { class: 'ghost', type: 'button', onclick: () => { form.hidden = false; open.hidden = true; } }, t('delete.open'));
+    return h('div', { class: 'card' }, h('h2', {}, t('delete.title')), open, form);
   }
 
   // ---------- router ----------

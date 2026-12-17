@@ -1,10 +1,19 @@
+// Runs against the in-memory store by default. With TEST_DATABASE_URL (a MySQL/MariaDB database whose name ends in
+// _test, emptied first) it runs the same checks against the real database code: npm run test:mysql
 process.env.DB_FILE = require('path').join(require('os').tmpdir(), 'adforge-test-' + Date.now() + '.json');
 // Always test in mock mode, whatever keys the shell has.
-for (const k of ['ANTHROPIC_API_KEY', 'IMAGE_API_URL', 'VIDEO_API_URL', 'META_ACCESS_TOKEN', 'STRIPE_SECRET_KEY', 'META_MOCK_SPEED']) delete process.env[k];
+for (const k of ['ANTHROPIC_API_KEY', 'IMAGE_API_URL', 'VIDEO_API_URL', 'META_ACCESS_TOKEN', 'STRIPE_SECRET_KEY', 'META_MOCK_SPEED', 'DATABASE_URL', 'DB_NAME']) delete process.env[k];
+if (process.env.TEST_DATABASE_URL) process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 const assert = require('assert');
 const app = require('../server');
-const { state } = require('../lib/db');
+const { store } = app;
+const backdate = (id, ms) => store.campaigns.update(id, (d) => { d.launch.launchedAt -= ms; }); // simulate time passing
 
+(async () => {
+  await app.ready;
+  if (store.kind === 'mysql') await store.resetForTests();
+  console.log('storage:', store.kind);
+})().catch((e) => { console.error('SMOKE FAIL (setup):', e.message); process.exit(1); }).then(() => {
 const srv = app.listen(0, async () => {
   const base = 'http://localhost:' + srv.address().port;
   let token = '';
@@ -93,7 +102,7 @@ const srv = app.listen(0, async () => {
     assert.deepStrictEqual([o.recommendation.code, o.recommendation.vars], ['collecting', { min: 1000 }]);
     let r2 = await call('POST', `/api/campaigns/${c.id}/optimize`);
     assert.strictEqual(r2.applied, false, 'nothing paused before there is data');
-    state.campaigns.find((x) => x.id === c.id).launch.launchedAt -= 2 * 3600000; // simulate time passing
+    await backdate(c.id, 2 * 3600000);
     o = await call('GET', `/api/campaigns/${c.id}/ads`);
     assert.strictEqual(o.recommendation.action, 'pause', o.recommendation.reason);
     assert.strictEqual(o.recommendation.code, 'pause');
@@ -114,7 +123,7 @@ const srv = app.listen(0, async () => {
     assert.strictEqual(r2.log[0].by, 'you');
     assert.strictEqual(r2.recommendation.action, 'none', 'remaining ads are close, nothing more to pause');
     const frozen = r2.ads.find((a) => a.id === weakest).impressions;
-    state.campaigns.find((x) => x.id === c.id).launch.launchedAt -= 3600000;
+    await backdate(c.id, 3600000);
     o = await call('GET', `/api/campaigns/${c.id}/ads`);
     assert.strictEqual(o.ads.find((a) => a.id === weakest).impressions, frozen, 'paused ad stops getting impressions');
     await call('PATCH', `/api/campaigns/${c.id}/optimizer`, { auto: 'yes' }, 400);
@@ -133,7 +142,7 @@ const srv = app.listen(0, async () => {
     await call('POST', `/api/campaigns/${c2.id}/images`, {});
     await call('POST', `/api/campaigns/${c2.id}/page`);
     await call('POST', `/api/campaigns/${c2.id}/launch`, { dailyBudget: 5, days: 3, copyIndexes: [0] });
-    state.campaigns.find((x) => x.id === c2.id).launch.launchedAt -= 2 * 3600000;
+    await backdate(c2.id, 2 * 3600000);
     const rep2 = await call('GET', `/api/campaigns/${c2.id}/report`);
     const hist = rep2.advice.find((x) => x.code.startsWith('history'));
     assert(hist, 'compared with the earlier campaign: ' + JSON.stringify(rep2.advice));
@@ -151,10 +160,18 @@ const srv = app.listen(0, async () => {
     await call('POST', `/api/campaigns/${c.id}/optimize`, null, 404);
     await call('GET', `/api/campaigns/${c.id}/report`, null, 404);
     assert.deepStrictEqual(await call('GET', '/api/results'), [], 'results are per user');
+
+    // account deletion: needs the password, then the account, its sessions and login are gone
+    assert.strictEqual((await call('DELETE', '/api/me', { password: 'wrong-pass' }, 403)).code, 'wrong_password');
+    await call('DELETE', '/api/me', { password: 'longenough1' });
+    assert.strictEqual((await call('GET', '/api/me', null, 401)).code, 'not_signed_in', 'old session no longer works');
+    assert.strictEqual((await call('POST', '/api/login', { email: 'c@d.co', password: 'longenough1' }, 401)).code, 'wrong_login');
+    for (const page of ['/privacy.html', '/terms.html']) assert.strictEqual((await fetch(base + page)).status, 200, page);
     token = '';
     assert.strictEqual((await call('GET', '/api/me', null, 401)).code, 'not_signed_in');
 
     console.log('SMOKE OK');
-    srv.close(); process.exit(0);
+    srv.close(); await store.close(); process.exit(0);
   } catch (e) { console.error('SMOKE FAIL:', e.message); srv.close(); process.exit(1); }
+});
 });

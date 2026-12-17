@@ -47,7 +47,7 @@ const built = {
 for (const [p, vals] of Object.entries(built)) for (const v of vals) check(`${p}.${v}` in en, `missing "${p}.${v}"`);
 
 // codes sent by the server
-const server = ['server.js', 'lib/ai.js', 'lib/credits.js'].map(read).join('\n');
+const server = ['server.js', 'lib/ai.js', 'lib/credits.js', 'lib/store.js'].map(read).join('\n');
 const internal = new Set(['auto_invalid']); // only reachable by a broken client, English is fine
 const codes = new Set([...server.matchAll(/\b(?:bad|userError)\('(\w+)'/g), ...server.matchAll(/\bcode: '(\w+)'/g)].map((m) => m[1]));
 check(codes.size > 20, 'error code scan found too few codes');

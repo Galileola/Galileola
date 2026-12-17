@@ -1,26 +1,15 @@
 const crypto = require('crypto');
-const { state, save, id } = require('./db');
 
-// Single-process Node: these sync functions are atomic w.r.t. the event loop.
-function debit(user, amount, reason) {
-  if (user.credits < amount) return false;
-  user.credits -= amount;
-  state.ledger.push({ id: id('led'), userId: user.id, delta: -amount, reason, at: Date.now() });
-  save();
-  return true;
-}
-function credit(user, amount, reason) {
-  user.credits += amount;
-  state.ledger.push({ id: id('led'), userId: user.id, delta: amount, reason, at: Date.now() });
-  save();
-}
-
-// Debit first, refund if the work throws.
-async function charged(user, amount, reason, fn) {
-  if (!debit(user, amount, reason)) {
-    throw Object.assign(new Error('Not enough credits'), { status: 402, code: 'no_credits' });
+// Debit first, refund if the work throws. Returns { result, credits } with the balance after the debit.
+async function charged(store, userId, amount, reason, fn) {
+  const after = await store.debit(userId, amount, reason);
+  if (after == null) throw Object.assign(new Error('Not enough credits'), { status: 402, code: 'no_credits' });
+  try {
+    return { result: await fn(), credits: after };
+  } catch (err) {
+    await store.credit(userId, amount, 'refund: ' + reason).catch((e) => console.error('refund failed', userId, reason, e.message));
+    throw err;
   }
-  try { return await fn(); } catch (err) { credit(user, amount, 'refund: ' + reason); throw err; }
 }
 
 function verifyStripeSig(raw, header, secret) {
@@ -31,4 +20,4 @@ function verifyStripeSig(raw, header, secret) {
   return a.length === b.length && crypto.timingSafeEqual(a, b) && Math.abs(Date.now() / 1000 - +parts.t) < 600;
 }
 
-module.exports = { debit, credit, charged, verifyStripeSig };
+module.exports = { charged, verifyStripeSig };

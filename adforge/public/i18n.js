@@ -105,6 +105,9 @@ window.I18N = {
       'advice.keep_going': 'Everything is running. Check again tomorrow.',
       'results.title': 'Your results over time', 'results.hint': 'All your launched campaigns, newest first. Compare which products and texts get the most clicks.',
       'results.campaign': 'Campaign', 'results.started': 'Started',
+      'delete.title': 'Delete account', 'delete.open': 'Delete my account', 'delete.password': 'Your password', 'delete.confirm': 'Delete permanently', 'delete.done': 'Your account was deleted',
+      'delete.warn': 'This deletes your account, campaigns and sales pages for good. Credits you have left are lost. Ads already created in your Meta ad account stay there: delete them in Meta Ads Manager.',
+      'legal.privacy': 'Privacy Policy', 'legal.terms': 'Terms of Service', 'err.wrong_password': 'Wrong password',
 
       'err.request_failed': 'Request failed', 'err.session_expired': 'Session expired, please sign in again', 'err.server_error': 'Something went wrong',
       'err.not_signed_in': 'Not signed in', 'err.not_found': 'Not found', 'err.campaign_not_found': 'Campaign not found',
@@ -222,6 +225,9 @@ window.I18N = {
       'advice.keep_going': 'Kõik töötab. Vaata homme uuesti.',
       'results.title': 'Sinu tulemused ajas', 'results.hint': 'Kõik su käivitatud kampaaniad, uusimad eespool. Võrdle, millised tooted ja tekstid saavad kõige rohkem klikke.',
       'results.campaign': 'Kampaania', 'results.started': 'Algus',
+      'delete.title': 'Konto kustutamine', 'delete.open': 'Kustuta minu konto', 'delete.password': 'Sinu parool', 'delete.confirm': 'Kustuta jäädavalt', 'delete.done': 'Sinu konto on kustutatud',
+      'delete.warn': 'See kustutab jäädavalt su konto, kampaaniad ja müügilehed. Allesjäänud krediidid lähevad kaotsi. Sinu Meta reklaamikontol juba loodud reklaamid jäävad sinna: kustuta need Meta Ads Manageris.',
+      'legal.privacy': 'Privaatsuspoliitika', 'legal.terms': 'Kasutustingimused', 'err.wrong_password': 'Vale parool',
 
       'err.request_failed': 'Päring ebaõnnestus', 'err.session_expired': 'Seanss aegus, logi uuesti sisse', 'err.server_error': 'Midagi läks valesti',
       'err.not_signed_in': 'Sa pole sisse logitud', 'err.not_found': 'Ei leitud', 'err.campaign_not_found': 'Kampaaniat ei leitud',
@@ -340,6 +346,9 @@ window.I18N = {
       'advice.keep_going': 'Всё работает. Загляните завтра.',
       'results.title': 'История ваших кампаний', 'results.hint': 'Все запущенные кампании, новые сверху. Сравните, какие товары и тексты получают больше всего кликов.',
       'results.campaign': 'Кампания', 'results.started': 'Начало',
+      'delete.title': 'Удаление аккаунта', 'delete.open': 'Удалить мой аккаунт', 'delete.password': 'Ваш пароль', 'delete.confirm': 'Удалить навсегда', 'delete.done': 'Ваш аккаунт удалён',
+      'delete.warn': 'Аккаунт, кампании и продающие страницы будут удалены навсегда. Оставшиеся кредиты сгорят. Объявления, уже созданные в вашем рекламном аккаунте Meta, останутся там: удалите их в Meta Ads Manager.',
+      'legal.privacy': 'Политика конфиденциальности', 'legal.terms': 'Условия использования', 'err.wrong_password': 'Неверный пароль',
 
       'err.request_failed': 'Запрос не выполнен', 'err.session_expired': 'Сеанс истёк, войдите снова', 'err.server_error': 'Что-то пошло не так',
       'err.not_signed_in': 'Вы не вошли в систему', 'err.not_found': 'Не найдено', 'err.campaign_not_found': 'Кампания не найдена',
@@ -457,6 +466,9 @@ window.I18N = {
       'advice.keep_going': 'Kaikki toimii. Katso uudelleen huomenna.',
       'results.title': 'Tuloksesi ajan mittaan', 'results.hint': 'Kaikki käynnistämäsi kampanjat, uusimmat ensin. Vertaa, mitkä tuotteet ja tekstit saavat eniten klikkauksia.',
       'results.campaign': 'Kampanja', 'results.started': 'Alkoi',
+      'delete.title': 'Tilin poistaminen', 'delete.open': 'Poista tilini', 'delete.password': 'Salasanasi', 'delete.confirm': 'Poista pysyvästi', 'delete.done': 'Tilisi on poistettu',
+      'delete.warn': 'Tämä poistaa tilisi, kampanjasi ja myyntisivusi pysyvästi. Jäljellä olevat krediitit menetetään. Meta-mainostilillesi jo luodut mainokset jäävät sinne: poista ne Meta Ads Managerissa.',
+      'legal.privacy': 'Tietosuojaseloste', 'legal.terms': 'Käyttöehdot', 'err.wrong_password': 'Väärä salasana',
 
       'err.request_failed': 'Pyyntö epäonnistui', 'err.session_expired': 'Istunto vanheni, kirjaudu uudelleen', 'err.server_error': 'Jokin meni vikaan',
       'err.not_signed_in': 'Et ole kirjautunut sisään', 'err.not_found': 'Ei löytynyt', 'err.campaign_not_found': 'Kampanjaa ei löytynyt',
