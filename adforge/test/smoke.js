@@ -4,6 +4,7 @@ process.env.DB_FILE = require('path').join(require('os').tmpdir(), 'adforge-test
 // Always test in mock mode, whatever keys the shell has.
 for (const k of ['ANTHROPIC_API_KEY', 'IMAGE_API_URL', 'VIDEO_API_URL', 'META_ACCESS_TOKEN', 'STRIPE_SECRET_KEY', 'META_MOCK_SPEED', 'DATABASE_URL', 'DB_NAME']) delete process.env[k];
 if (process.env.TEST_DATABASE_URL) process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+process.env.CRON_KEY = 'test-cron-key-0123456789';
 const assert = require('assert');
 const app = require('../server');
 const { store } = app;
@@ -130,6 +131,14 @@ const srv = app.listen(0, async () => {
     assert.strictEqual((await call('PATCH', `/api/campaigns/${c.id}/optimizer`, { auto: true })).autoOptimize, true);
     const runs = await app.runAutoOptimizer();
     assert.deepStrictEqual(runs.map((x) => [x.id, x.action]), [[c.id, 'none']], 'scheduled run checks campaigns with auto on');
+    // the host's scheduled job: unknown or missing key looks like a missing page; the right key runs the optimizer
+    const cron = (key) => fetch(base + '/internal/cron', { method: 'POST', headers: key ? { 'x-cron-key': key } : {} });
+    assert.strictEqual((await cron()).status, 404);
+    assert.strictEqual((await cron('test-cron-key-wrong-12345')).status, 404);
+    assert.strictEqual((await cron('short')).status, 404);
+    const cronRes = await cron('test-cron-key-0123456789');
+    assert.strictEqual(cronRes.status, 200);
+    assert.deepStrictEqual(await cronRes.json(), { ok: true, checked: 1, paused: 0 });
 
     // credits: 30 - 1 - 3 - 20 - 5 = 1, next video must be refused
     const c2 = await call('POST', '/api/campaigns', { name: 'X', description: 'Y' });

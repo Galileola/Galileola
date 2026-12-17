@@ -8,6 +8,7 @@ const meta = require('./lib/meta');
 const { charged, verifyStripeSig } = require('./lib/credits');
 const { decide } = require('./lib/optimizer');
 const { advise } = require('./lib/coach');
+const log = require('./lib/log');
 
 const store = createStore();
 const ready = store.init();
@@ -17,6 +18,9 @@ const STRIPE = process.env.STRIPE_SECRET_KEY;
 const SIGNUP_CREDITS = +process.env.SIGNUP_CREDITS || 30;
 const OPT_EVERY = Math.max(5, +process.env.OPTIMIZE_EVERY_MIN || cfg.optimizer.everyMinutes);
 const SESSION_MS = 30 * 86400000;
+// The host stops the app after a few idle minutes, so timers inside it cannot be relied on. A scheduled job on the
+// host calls POST /internal/cron with this key (header x-cron-key) to run the auto-optimizer and clean up.
+const CRON_KEY = process.env.CRON_KEY || '';
 
 app.disable('x-powered-by');
 // Behind a hosting proxy (Hostinger), set TRUST_PROXY=1 so req.ip is the visitor's address (login throttle).
@@ -30,7 +34,7 @@ app.use((req, res, next) => {
 // Errors carry a stable `code` (+ `vars`) that the app translates; `error` stays as English text for logs/API users.
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch((e) => {
   const status = e.status || 500;
-  if (status === 500) console.error(e);
+  if (status === 500) log.error(req.method, req.path, e);
   res.status(status).json(status === 500 ? { error: 'Something went wrong', code: 'server_error' } : { error: e.message, code: e.code, vars: e.vars });
 });
 const bad = (code, msg, status = 400, vars) => Object.assign(new Error(msg), { code, status, vars });
@@ -205,7 +209,7 @@ async function startVideoJob(userId, plan) {
     .then((url) => store.jobs.update(job.id, { status: 'done', resultUrl: url }))
     .catch(async (e) => {
       await store.jobs.update(job.id, { status: 'failed', error: e.message }).catch(() => {});
-      await store.credit(userId, cfg.creditCosts.video, 'refund: video').catch((err) => console.error('video refund failed', err.message));
+      await store.credit(userId, cfg.creditCosts.video, 'refund: video').catch((err) => log.error('video refund failed', err.message));
     });
   return job;
 }
@@ -334,11 +338,25 @@ async function runAutoOptimizer(now = Date.now()) {
     for (const c of await store.campaigns.autoOptimized()) {
       const l = c.launch;
       if (!(l.ads || []).length || now > endOf(l)) continue;
-      try { results.push({ id: c.id, ...(await optimizeOnce(c, 'auto')) }); } catch (e) { console.error('optimizer', c.id, e.message); }
+      try { results.push({ id: c.id, ...(await optimizeOnce(c, 'auto')) }); } catch (e) { log.error('optimizer', c.id, e.message); }
     }
   } finally { optimizing = false; }
   return results;
 }
+
+// Scheduled work, called by the host's cron job. Unknown or missing key: 404, as if the address did not exist.
+app.post('/internal/cron', wrap(async (req, res) => {
+  const key = String(req.get('x-cron-key') || '');
+  const ok = CRON_KEY.length >= 16 && key.length === CRON_KEY.length && crypto.timingSafeEqual(Buffer.from(key), Buffer.from(CRON_KEY));
+  if (!ok) return res.status(404).json({ error: 'Not found', code: 'not_found' });
+  await ready;
+  const started = Date.now();
+  const optimized = await runAutoOptimizer();
+  await store.sessions.prune(SESSION_MS);
+  const paused = optimized.filter((r) => r.action === 'pause').length;
+  log.info(`cron: checked ${optimized.length} campaign(s), paused ${paused} ad(s) in ${Date.now() - started} ms`);
+  res.json({ ok: true, checked: optimized.length, paused });
+}));
 
 // ---------- results and beginner advice ----------
 async function totalsOf(c) {
@@ -394,12 +412,12 @@ app.use((req, res) => res.status(404).json({ error: 'Not found', code: 'not_foun
 async function start() {
   await ready;
   const port = process.env.PORT || 3000;
-  app.listen(port, () => console.log(`AdForge on http://localhost:${port} (storage: ${store.kind}${ai.MOCK ? ', AI mock mode' : ''})`));
+  app.listen(port, () => log.info(`AdForge started on port ${port} (storage: ${store.kind}${ai.MOCK ? ', AI mock mode' : ''}${CRON_KEY ? '' : ', no CRON_KEY: auto-optimizer only runs while the app is awake'})`));
   setInterval(() => runAutoOptimizer(), OPT_EVERY * 60000).unref();
   setInterval(() => store.sessions.prune(SESSION_MS).catch(() => {}), 3600000).unref();
   for (const s of ['SIGINT', 'SIGTERM']) process.on(s, async () => { await store.close().catch(() => {}); process.exit(0); });
 }
-if (require.main === module) start().catch((e) => { console.error('AdForge failed to start:', e.message); process.exit(1); });
+if (require.main === module) start().catch((e) => { log.error('AdForge failed to start:', e.message); process.exit(1); });
 
 module.exports = app;
 module.exports.ready = ready;

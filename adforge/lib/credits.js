@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const log = require('./log');
 
 // Debit first, refund if the work throws. Returns { result, credits } with the balance after the debit.
 async function charged(store, userId, amount, reason, fn) {
@@ -7,7 +8,7 @@ async function charged(store, userId, amount, reason, fn) {
   try {
     return { result: await fn(), credits: after };
   } catch (err) {
-    await store.credit(userId, amount, 'refund: ' + reason).catch((e) => console.error('refund failed', userId, reason, e.message));
+    await store.credit(userId, amount, 'refund: ' + reason).catch((e) => log.error('refund failed', userId, reason, e.message));
     throw err;
   }
 }
