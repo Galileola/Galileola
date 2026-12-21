@@ -44,6 +44,22 @@ Credit packs list a price per currency in `config/markets.json` (`prices`). A cl
 the pack has a price for it, otherwise in `billingCurrency` (EUR). Add `GBP` / `USD` prices there when you want UK and
 US clients to pay in their currency.
 
+## Live test version
+https://adforge.sekdigital.eu (Hostinger Business Web Hosting, Node.js 22, MySQL database `u955212020_adforge`).
+Runs in test mode until API keys are added. Health check: `/healthz` (should say `"store":"mysql"`).
+
+How it is deployed: the committed `adforge` folder is zipped (`git archive --format=zip -o adforge.zip HEAD:adforge`),
+uploaded to the site's `public_html`, and built with Hostinger's Node.js build (app type Express, entry `server.js`, no
+build step). Settings live in the site's Node.js environment variables (hPanel), never in the code:
+`PUBLIC_BASE_URL`, `TRUST_PROXY=1`, `DB_HOST=127.0.0.1`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `CRON_KEY`.
+Changing them in hPanel replaces the whole set, so keep all of them.
+
+Hostinger starts the app on the first visit, may run two copies, and stops it after 5 idle minutes. Everything is in the
+database, so that is safe, but timers inside the app don't run while it sleeps. The auto-optimizer therefore needs a
+cron job (hPanel → Advanced → Cron Jobs), every 6 hours:
+
+    curl -fsS -m 120 -X POST -H "x-cron-key: <CRON_KEY>" https://adforge.sekdigital.eu/internal/cron
+
 ## Going online (Hostinger)
 1. In hPanel, add a new website for AdForge (for example `adforge.sekdigital.eu`) as a **Node.js** app.
 2. In hPanel → Databases, create a MySQL database and user. Note the database name, user and password.

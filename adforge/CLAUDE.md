@@ -21,6 +21,13 @@ Original AI ad platform with the same function set as Zeely AI (product link -> 
 - `public/i18n.js`: UI dictionary (en, et, ru, fi), used through `t(key, vars)` in `app.js`; plural values are objects keyed by `Intl.PluralRules` categories
 - `SPEC.md`: spec and acceptance checklist; `README.md`: setup
 
+## Live test deployment
+https://adforge.sekdigital.eu on Hostinger (see README "Live test version"): archive upload + Node.js build, MySQL, env
+vars in hPanel (full-replace set incl. `CRON_KEY`). The app is started on demand and stopped after 5 idle minutes, and
+two copies can run at once: never rely on in-process state or timers; scheduled work goes through `POST /internal/cron`
+(header `x-cron-key`), called by a host cron job every 6 hours. Logs: write with `lib/log.js` (JSON lines), the only
+format Hostinger's runtime log viewer shows.
+
 ## Rules
 - Every paid AI action goes through `charged(store, userId, ...)`.
 - All data goes through `store` (never keep app state in memory: there can be several processes and every deploy starts fresh). Change a campaign only with `store.campaigns.update(id, fn)`: fn runs on a fresh copy under a row lock, so keep it quick and synchronous (do AI/network calls before it). Credits only via `store.debit`/`store.credit` (atomic; `ref` makes a payment count once).
